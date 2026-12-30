@@ -100,28 +100,28 @@ int pan_peak(int fill, const string &pan) {
 
 bool playback_regressions() {
     bool ok = true;
-    auto check = [&](bool passed, const char *name) {
+    auto expect = [&](bool passed, const char *name) {
         if (!passed) std::cerr << "Playback regression: " << name << "\n";
         ok &= passed;
     };
-    check(peak(effect_fixture(false), 60, 240) > 100, "effect before music");
-    check(peak(effect_fixture(true), 60, 240) > 100, "pause effect");
+    expect(peak(effect_fixture(false), 60, 240) > 100, "effect before music");
+    expect(peak(effect_fixture(true), 60, 240) > 100, "pause effect");
     for (int count : {51, 52, 254})
-        check(peak(global_fixture(count), 60, 250) > 100, "global slot lookup");
-    check(crossings("c1 & d4 r2", 1500, 1700) > crossings("c1 d4 r2", 1500, 1700) + 12,
+        expect(peak(global_fixture(count), 60, 250) > 100, "global slot lookup");
+    expect(crossings("c1 & d4 r2", 1500, 1700) > crossings("c1 d4 r2", 1500, 1700) + 12,
           "bend after duration split");
-    check(crossings("n1F $F1$02$20$01 c2 r2", 250, 350) > 300, "noise survives echo setup");
-    check(crossings("n1F $FA$04$80 c2", 250, 350) > 300, "noise survives echo disable");
-    check(peak(patched + "c4 $FA $01 $00 ^4 r2") < 32, "GAIN during tie");
-    check(peak(patched + "c4 $ED $80 $00 ^4 r2") < 32, "envelope during tie");
-    check(peak("#amk 4\n(!1)[$FA $01 $00]\n#0 @0 (!1,1,$10) c2 r2") < 32, "remote GAIN");
+    expect(crossings("n1F $F1$02$20$01 c2 r2", 250, 350) > 300, "noise survives echo setup");
+    expect(crossings("n1F $FA$04$80 c2", 250, 350) > 300, "noise survives echo disable");
+    expect(peak(patched + "c4 $FA $01 $00 ^4 r2") < 32, "GAIN during tie");
+    expect(peak(patched + "c4 $ED $80 $00 ^4 r2") < 32, "envelope during tie");
+    expect(peak("#amk 4\n(!1)[$FA $01 $00]\n#0 @0 (!1,1,$10) c2 r2") < 32, "remote GAIN");
     for (auto pan : {"y10 $DC $02 $14", "$DB $1F", "$DC $02 $1F"}) {
         int right = pan_peak(0, pan);
-        check(right == pan_peak(120, pan) && right < 200, "pan reads unrelated instrument bytes");
+        expect(right == pan_peak(120, pan) && right < 200, "pan reads unrelated instrument bytes");
     }
     const auto loop = patched + "$EF$60$01$60 $F1$05$20$01 r8 / c8 r4";
-    check(peak(loop, 2100, 2140) > 32 && peak(loop, 2800, 2840) > 32, "intro echo across loops");
-    check(peak(loop, 1000, 3000) < 10000, "echo loop clipping");
+    expect(peak(loop, 2100, 2140) > 32 && peak(loop, 2800, 2840) > 32, "intro echo across loops");
+    expect(peak(loop, 1000, 3000) < 10000, "echo loop clipping");
     return ok;
 }
 } // namespace
