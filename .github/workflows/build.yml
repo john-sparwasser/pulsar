@@ -1,0 +1,126 @@
+name: Build Pulsar
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            target: win-x64
+            archive: zip
+          - os: macos-26
+            target: macos-universal
+            archive: tar.gz
+          - os: ubuntu-24.04
+            target: linux-x64
+            archive: tar.gz
+    defaults:
+      run:
+        shell: bash
+    env:
+      PACKAGE: Pulsar-${{ matrix.target }}
+      ARCHIVE: Pulsar-${{ matrix.target }}.${{ matrix.archive }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: john-sparwasser/quasar
+          ref: ed02c322fe85524e843a13eea1719d3f459ffae9
+          path: deps/quasar
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Install playback test dependency
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgme-dev
+      - name: Configure
+        run: |
+          opts=()
+          case "$RUNNER_OS" in
+            Windows) opts=(-A x64) ;;
+            macOS)
+              # Homebrew's single-architecture libgme cannot link to a universal test.
+              opts=('-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DGME_LIBRARY=OFF)
+              ;;
+          esac
+          cmake -S . -B build -DQUASAR_DIR=deps/quasar -DCMAKE_BUILD_TYPE=Release "${opts[@]}"
+      - name: Compile and test
+        run: |
+          cmake --build build --config Release --parallel 4
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error
+      - name: Package
+        run: |
+          cmake --install build --config Release --prefix "stage/$PACKAGE"
+          cd stage
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            for binary in "$PACKAGE"/*.dylib "$PACKAGE/pulsar"; do
+              codesign --force --sign - "$binary"
+            done
+          fi
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cmake -E tar cf "../$ARCHIVE" --format=zip "$PACKAGE"
+          else
+            cmake -E tar czf "../$ARCHIVE" "$PACKAGE"
+          fi
+      - name: Test extracted package without the build tree
+        run: |
+          mv build build-away
+          mkdir unpacked
+          cmake -E chdir unpacked cmake -E tar xf "../$ARCHIVE"
+          dir="unpacked/$PACKAGE"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            for binary in "$dir/pulsar" "$dir"/*.dylib; do
+              arches=$(lipo -archs "$binary")
+              [[ "$arches" == *arm64* && "$arches" == *x86_64* ]]
+              codesign --verify --all-architectures "$binary"
+            done
+          fi
+          suffix=""
+          if [[ "$RUNNER_OS" == Windows ]]; then suffix=".exe"; fi
+          python tests/integration.py "$dir/pulsar$suffix"
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.ARCHIVE }}
+          archive: false
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+          skip-decompress: true
+          path: dist
+      - name: Draft a release with the tested archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum Pulsar-* > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" Pulsar-* SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Pulsar $GITHUB_REF_NAME" --notes ""

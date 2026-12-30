@@ -1,2 +1,6 @@
-constexpr char engine_source[] = R"asm(@ENGINE@)asm";
+#include <string>
+inline std::string engine_source() {
+    std::string result;
+@ENGINE@    return result;
+}
 constexpr char hooks_source[] = R"asm(@HOOKS@)asm";

@@ -50,7 +50,7 @@ const Engine &engine() {
     static const Engine result = [] {
         std::lock_guard lock(gate);
         Bytes rom(0x80000);
-        assemble(rom, engine_source, {}, false);
+        assemble(rom, engine_source(), {}, false);
         int start = asar_getlabelval("Start"), end = asar_getlabelval("EngineEnd");
         if (start < 0x400 || end <= start || end > 65536 || end - 0x400 > int(rom.size()))
             fail("invalid engine labels");

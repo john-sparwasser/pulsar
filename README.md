@@ -4,10 +4,26 @@ A C++23 compiler and ROM inserter for AddmusicK projects. This early version tar
 AddmusicK 1.0.5 song data. It uses Pipe Dream's independent sound driver and calls
 Quasar in process. It includes no ROM, stock music pack or AddmusicK executable.
 
+## Downloads
+
+Open a successful [Pulsar build](https://github.com/john-sparwasser/pulsar/actions/workflows/build.yml?query=branch%3Amain)
+and choose an artifact. GitHub requires sign-in for Actions downloads.
+
+| Platform | Archive |
+| --- | --- |
+| Windows x64 | `Pulsar-win-x64.zip` |
+| macOS 14 or later, Apple Silicon and Intel | `Pulsar-macos-universal.tar.gz` |
+| Linux x64, built on Ubuntu 24.04 | `Pulsar-linux-x64.tar.gz` |
+
+Extract the whole archive. Keep the shared libraries beside the executable.
+Run `.\pulsar.exe --help` in PowerShell or `./pulsar --help` on macOS and Linux.
+The Windows builds are unsigned. The Mac builds use ad hoc signatures without Apple notarization.
+
 ## Build
 
-Use CMake 3.25 or later and a C++23 toolchain. The default Quasar checkout is
-`../quasar`. For another location, add `-DQUASAR_DIR=/path/to/quasar` to the first command.
+Use CMake 3.25 or later and a C++23 toolchain. Place a checkout of
+[Quasar](https://github.com/john-sparwasser/quasar/tree/ed02c322fe85524e843a13eea1719d3f459ffae9)
+at `../quasar`. For another location, add `-DQUASAR_DIR=/path/to/quasar` to the first command.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -15,6 +31,10 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 build/pulsar --help
 ```
+
+Use `cmake --install build --config Release --prefix build/package` to collect
+the CLI, libraries, bindings and licenses. A `v*` tag creates a draft GitHub
+release with all three archives and SHA-256 checksums after the builds pass.
 
 The native tests cover 116 expected byte sequences, invalid input and cache invalidation.
 CMake also enables CLI integration tests with Python 3, SPC playback with Game Music Emu,
