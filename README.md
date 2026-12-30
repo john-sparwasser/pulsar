@@ -1,8 +1,8 @@
 # Pulsar
 
 A C++23 compiler and ROM inserter for AddmusicK projects. This early version targets
-AddmusicK 1.0.5 song data. It uses Pipe Dream's independent sound driver and calls
-Quasar in process. It includes no ROM, stock music pack or AddmusicK executable.
+AddmusicK 1.0.5 song data and supports selected 1.0.9 features. It uses a sound
+driver derived from Pipe Dream and calls Quasar in process. It includes no ROM, stock music pack or AddmusicK executable.
 
 ## Downloads
 
@@ -36,10 +36,23 @@ Use `cmake --install build --config Release --prefix build/package` to collect
 the CLI, libraries, bindings and licenses. A `v*` tag creates a draft GitHub
 release with all three archives and SHA-256 checksums after the builds pass.
 
-The native tests cover 116 expected byte sequences, invalid input and cache invalidation.
-CMake also enables CLI integration tests with Python 3, SPC playback with Game Music Emu,
-and a binding test with the .NET 10 SDK. The integration test uses a synthetic LoROM.
-In-game playback on a real project remains unverified.
+## Verification
+
+Run `cmake --build build --target lint` with Python 3.8 or later installed.
+The compiler flags discarded numeric operands. Driver lint checks DSP writes,
+direct-page addressing, echo resets and upload guards. Run `ctest --test-dir build --output-on-failure` for the complete suite available on this machine.
+
+- Native tests check 116 reference byte sequences, sound effects, ARAM boundaries and cache invalidation.
+- Python integration tests insert songs into a synthetic LoROM and check slot counts,
+  sample handling, ROM expansion and checksums.
+- Game Music Emu tests measure pitch, stereo levels, silence and echo across multiple loops.
+  Linux CI requires them. Use `-DPULSAR_REQUIRE_PLAYBACK=ON` to require them locally.
+- If CMake finds Mesen 2, the console test runs a synthetic ROM through boot, a multi-frame
+  upload and a switch from maximum echo delay to a dry global song. Set `-DMESEN=/path/to/Mesen`
+  to select the executable. Close other Mesen instances before running this test.
+- The .NET 10 SDK enables the managed binding test. CI also tests the extracted package.
+
+The suite requires no game data. Physical hardware playback remains unverified.
 
 ## CLI
 
@@ -66,7 +79,25 @@ the sample groups and BRR files a song needs, including the implicit `#default` 
 This version requires an explicit output ROM path. It does not support SA-1, patch removal,
 `.bnk` import, arbitrary inline effect assembly, `Addmusic_options.txt` or the full
 AddmusicK flag set. The driver recognizes the pause and resume effect convention.
+Text effects support octave, transposition and mono or stereo volume.
+Unsupported effect commands such as `q` and `&` produce diagnostics.
+Global songs keep their sample directories resident in ARAM.
 Use SPC export to check sample layout and echo limits. The `--check` command only compiles songs.
+
+## Song compatibility
+
+Use `#amk 4` and place `#option amk109hotpatch` before any channel data.
+Pulsar emits `$FA $7F $01`. The driver follows ties through loops and superloops
+and writes GAIN before ADSR. Pulsar also handles single-note glissandos, rests
+during arpeggios, fractional tuning resets on `$F3` and transposition during
+`$DD` bends. Patched songs can use the last 256 bytes of ARAM when echo writes
+are disabled for the song and all global songs sharing the image.
+
+The compiler also accepts `#option nspcvtable`, `smwvtable`, `tempoimmunity`,
+`noloop` and `dividetempo`. AMK 4 syntax includes volume and tempo fades
+(`v`, `w`, `t`), remote resets (`(!!0)`, `(!!-1)`, `(!!1)`) and dotted or
+exact default lengths (`l8.`, `l=24`). Pulsar uses its own SPC driver, so
+playback can differ from AddmusicK.
 
 ## Library and performance
 
@@ -82,7 +113,7 @@ exclude file generation, assembly and ROM insertion.
 
 [Pulsar.cs](bindings/Pulsar.cs) calls [the C API](include/pulsar/api.h) in
 `pulsar_native` for single-song compilation with standard group sizes. The binding is
-available for editor integration. Pipe Dream still uses its existing compiler.
+available for editor integration. Pipe Dream builds the compiler into its own native bridge.
 
 ## Source and licensing
 

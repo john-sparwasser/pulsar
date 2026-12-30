@@ -166,7 +166,8 @@ Bytes compile_effect(string_view source, bool no_end) {
     if (input.find('#') != string::npos) input = translate_pause(input);
     Reader r{input};
     Bytes out;
-    int length = 24;
+    int length = 24, octave = 4, transpose = 0;
+    Bytes volume;
     bool triplet = false;
     while (true) {
         r.skip();
@@ -182,38 +183,48 @@ Bytes compile_effect(string_view source, bool no_end) {
         else if (c == 'l')
             length = 192 / r.number(192, 1);
         else if (c == '@') {
-            int n = r.number();
+            int n = r.number(127);
             out.push_back(0xda);
             if (r.take(',')) {
-                int noise = r.digit() ? r.number(127) : 0;
-                while (std::isxdigit((unsigned char)r.peek()))
-                    r.next();
+                r.take('$');
+                int noise = r.number(31, 0, 16, 2);
                 out.push_back(128 | noise);
             }
             out.push_back(n);
         } else if ((c >= 'a' && c <= 'g') || c == 'r' || c == '^') {
             int pitch = c == 'r'   ? 199
                         : c == '^' ? 198
-                                   : 164 + int(string_view("c d ef g a b").find(c)) +
+                                   : 128 + 12 * (octave - 1) + transpose +
+                                         int(string_view("c d ef g a b").find(c)) +
                                          (r.take('+')   ? 1
                                           : r.take('-') ? -1
                                                         : 0);
+            if (c != 'r' && c != '^' && (pitch < 128 || pitch >= 198))
+                r.error("effect pitch out of range");
             double n = r.take('=') ? r.number(65535) : r.digit() ? 192.0 / r.number(192, 1) : length;
             double dotted = n;
             while (r.take('.'))
                 n += (dotted /= 2);
             int ticks = std::nearbyint(triplet ? n * 2 / 3 : n);
-            do {
-                emit(out, {std::min(127, ticks), pitch});
-                pitch = 198;
+            while (ticks > 0) {
+                out.push_back(std::min(127, ticks));
+                append(out, volume);
+                volume.clear();
+                out.push_back(pitch);
+                if (pitch != 199) pitch = 198;
                 ticks -= 127;
-            } while (ticks > 0);
-        } else if (c == 'q')
-            r.hex();
-        else if (c == 'v' || c == 'o' || c == 'h') {
-            r.number(255, -128);
-            if (c == 'v' && r.take(',')) r.number();
-        } else if (c != '>' && c != '<' && c != '&')
+            }
+        } else if (c == 'o')
+            octave = r.number(6, 1);
+        else if (c == 'h')
+            transpose = r.number(127, -128);
+        else if (c == '<' || c == '>') {
+            octave += c == '>' ? 1 : -1;
+            if (octave < 1 || octave > 6) r.error("effect octave out of range");
+        } else if (c == 'v') {
+            volume = {uint8_t(r.number(127))};
+            if (r.take(',')) volume.push_back(r.number(127));
+        } else
             r.error("unsupported effect command");
     }
     if (!no_end) out.push_back(0);

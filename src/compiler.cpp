@@ -29,7 +29,8 @@ struct Stream {
 };
 struct Channel {
     Stream main;
-    int octave = 4, length = 8, velocity = 127, instrument = -1, drum = -1;
+    double default_ticks = 24;
+    int octave = 4, velocity = 127, instrument = -1, drum = -1;
     std::optional<int> tune;
     bool started = false;
 };
@@ -37,6 +38,7 @@ struct Parser : Reader {
     const GroupSizes &sizes;
     Song song;
     Bytes instruments, options;
+    bool hotpatch = false, uses_echo = false;
     int pad = 0;
     int version = -1, divisor = 1, group_count = 0;
     bool declared = false, louder = false, loop = true, am4 = false, notes = false, selected = false;
@@ -65,6 +67,7 @@ struct Parser : Reader {
             skip();
         }
         if (version < 0) error("missing #amk, #am4 or #amm");
+        if (hotpatch && version < 4) error("amk109hotpatch requires #amk 4 or later");
         if (!notes) error("song has no note data");
         if (!declared) song.groups.push_back("default");
         return finish();
@@ -78,9 +81,10 @@ struct Parser : Reader {
         }
         auto d = name();
         skip();
-        if (d == "amk")
+        if (d == "amk") {
+            take('=');
             version = number(255, 1);
-        else if (d == "am4" || d == "amm") {
+        } else if (d == "am4" || d == "amm") {
             version = 0;
             am4 = d == "am4";
         } else if (d == "louder")
@@ -90,16 +94,24 @@ struct Parser : Reader {
         else if (d == "pad") {
             take('$');
             pad = number(65535, 0, 16);
-        } else if (d == "halvetempo")
-            divisor = 2;
-        else if (d == "option") {
+        } else if (d == "tempoimmunity") {
+            emit(selected ? ch->main.data : options, {0xf4, 7});
+        } else if (d == "halvetempo") {
+            if (selected) error("#halvetempo must precede channel data");
+            if (divisor > 127) error("tempo divisor exceeds 255");
+            divisor *= 2;
+        } else if (d == "option") {
+            if (selected) error("#option must precede channel data");
             auto opt = name();
             skip();
             if (opt == "noloop")
                 loop = false;
-            else if (opt == "smwvtable")
-                emit(options, {0xfa, 6, 0});
-            else if (opt == "tempoimmunity")
+            else if (opt == "smwvtable" || opt == "nspcvtable")
+                emit(options, {0xfa, 6, opt == "nspcvtable"});
+            else if (opt == "amk109hotpatch") {
+                hotpatch = true;
+                emit(options, {0xfa, 0x7f, 1});
+            } else if (opt == "tempoimmunity")
                 emit(options, {0xf4, 7});
             else if (opt == "dividetempo")
                 divisor = number(255, 1);
@@ -157,6 +169,7 @@ struct Parser : Reader {
     void item(Stream &b, bool sub, bool triplet, bool remote, int depth) {
         if (b.data.size() > 65535) error("channel exceeds ARAM");
         char c = next();
+        if (version >= 4) c = lower(c);
         if ((c >= 'a' && c <= 'g') || c == 'r' || c == '^') {
             if (remote || (!selected && version != 0)) error("note outside a channel");
             note(b, c, triplet);
@@ -174,13 +187,16 @@ struct Parser : Reader {
             ch->tune = number(127, -128);
             break;
         case 'l':
-            ch->length = number(192, 1);
+            if (version >= 4) {
+                int ticks = take('=') ? number(65535, 1) : 192 / number(192, 1);
+                ch->default_ticks = dotted_ticks(ticks);
+            } else
+                ch->default_ticks = 192.0 / number(192, 1);
             break;
         case 'v':
-            emit(b.data, {0xe7, number()});
-            break;
         case 'w':
-            emit(b.data, {0xe0, number()});
+        case 't':
+            volume_or_tempo(b, c);
             break;
         case 'q':
             ch->velocity = two_hex(1, 127);
@@ -188,9 +204,6 @@ struct Parser : Reader {
             break;
         case 'n':
             emit(b.data, {0xf8, two_hex(0, 31)});
-            break;
-        case 't':
-            command(b, {0xe2, (uint8_t)number(255, 1)});
             break;
         case 'p': {
             int rate = number();
@@ -265,6 +278,19 @@ struct Parser : Reader {
             error(string("unexpected character '") + c + "'");
         }
     }
+    void volume_or_tempo(Stream &b, char c) {
+        uint8_t op = c == 't' ? 0xe2 : c == 'v' ? 0xe7 : 0xe0;
+        uint8_t value = number();
+        if (version >= 3) {
+            skip();
+            if (take(',')) {
+                skip();
+                command(b, {uint8_t(op + 1), value, uint8_t(number())});
+                return;
+            }
+        }
+        command(b, {op, value});
+    }
     void subroutine(int key, bool triplet, bool remote) {
         // Loops share transposition, but restore the channel's current instrument.
         auto inst = ch->instrument, drum = ch->drum;
@@ -298,6 +324,14 @@ struct Parser : Reader {
             return;
         }
         bool remote = take('!');
+        if (remote && version >= 3 && take('!')) {
+            skip();
+            int type = number(4, -1);
+            skip();
+            require(')');
+            emit(b.data, {0xfc, 0, 0, type == 0 ? 0 : type == -1 ? 8 : 7, 0});
+            return;
+        }
         int key = number(65535);
         skip();
         if (remote) {
@@ -363,8 +397,21 @@ struct Parser : Reader {
         if (n < 128 || n > 197) error("pitch out of range");
         return n;
     }
+    int dotted_ticks(int ticks) {
+        int total = ticks;
+        while (take('.')) total += (ticks /= 2);
+        return total;
+    }
     double length(bool triplet) {
-        double n = take('=') ? number(65535) : 192.0 / (digit() ? number(65535, 1) : ch->length);
+        double n = ch->default_ticks;
+        if (take('='))
+            n = number(65535);
+        else if (digit())
+            n = 192.0 / number(65535, 1);
+        if (version >= 4) {
+            int ticks = dotted_ticks(int(n));
+            return triplet ? std::round(ticks * 2.0 / 3) : ticks;
+        }
         double extra = n;
         while (take('.'))
             n += (extra *= 0.5);
@@ -383,6 +430,7 @@ struct Parser : Reader {
         double total = length(triplet), tail = 0;
         bool bend = false, joined = false;
         while (true) {
+            if (version >= 4) skip();
             bend = c == '^' && peek() == '$' && s.size() - pos >= 3 && lower(s[pos + 1]) == 'd' &&
                    lower(s[pos + 2]) == 'd';
             skip();
@@ -456,6 +504,10 @@ struct Parser : Reader {
         command(b, std::move(v));
     }
     void command(Stream &b, Bytes v) {
+        // Raw DSP writes can change the echo address or re-enable writes.
+        if (v[0] == 0xef || v[0] == 0xf1 || v[0] == 0xf2 || v[0] == 0xf5 || v[0] == 0xf6 ||
+            (v[0] == 0xf4 && v[1] == 3) || (v[0] == 0xfa && v[1] == 4 && v[2] != 0x80))
+            uses_echo = true;
         switch (v[0]) {
         case 0xda:
             ch->instrument = v[1];
@@ -471,7 +523,12 @@ struct Parser : Reader {
         case 0xf4:
             if (v[1] == 4 || v[1] > 9) error("unknown $F4 command");
             break;
+        case 0xf6:
+            if (v[1] == 0x7d) song.echo = std::max(song.echo, v[2] & 15);
+            break;
         case 0xfa:
+            if (v[1] == 0x7f && v[2] <= 1) break;
+            if (v[1] == 4 && v[2] == 0x80) break;
             if (v[1] == 5 || v[1] > 6) error("unknown $FA command");
             if (v[1] != 4) break;
             [[fallthrough]];
@@ -521,6 +578,7 @@ struct Parser : Reader {
             intro |= c.main.intro >= 0;
         }
         if (first < 0) error("no playable channel");
+        song.echo_disabled = hotpatch && !uses_echo;
         auto &out = song.bytes;
         song.instruments = 4 + 2 * intro + 2 * loop;
         out.resize(song.instruments);
@@ -540,16 +598,23 @@ struct Parser : Reader {
             append(out, stream.data);
             out.push_back(0);
         };
+        // A channel containing only options would end the entire phrase immediately.
+        int option_channel = version >= 3 ? first : 0;
         for (int i = 0; i < 8; ++i) {
             auto &stream = channels[i].main;
-            if (stream.data.empty() && i != first && (i != 0 || options.empty())) continue;
+            if (stream.data.empty() && i != first && (i != option_channel || options.empty())) continue;
             pointer(table + i * 2, out.size());
             if (i == first) {
-                if (version >= 2) emit(out, {0xf4, 8});
-                emit(out, {0xfa, 4, 0});
+                if (hotpatch) {
+                    emit(out, {0xfa, 4, song.echo_disabled ? 0x80 : song.echo});
+                    emit(out, {0xfa, 6, 1});
+                } else {
+                    if (version >= 2) emit(out, {0xf4, 8});
+                    emit(out, {0xfa, 4, 0});
+                }
                 if (louder) emit(out, {0xf4, 8});
             }
-            if (i == 0) append(out, options);
+            if (i == option_channel) append(out, options);
             if (intro)
                 pointer(table + 16 + i * 2,
                         stream.intro < 0 ? word(out, table + i * 2) : int(out.size()) + stream.intro);

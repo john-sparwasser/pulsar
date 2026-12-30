@@ -1,4 +1,5 @@
 #include "pulsar/music.hpp"
+#include <algorithm>
 #include <iostream>
 using namespace pulsar;
 int main() {
@@ -24,7 +25,11 @@ int main() {
         }
     }
     std::cout << std::size(cases) - errors << "/" << std::size(cases) << " vectors passed\n";
-    for (auto invalid : {"#0 r4", "#amk 2\n#0 o0 r4", "#amk 2\n#0 [r4]0", "#amk 2\n#0 q3 r4",
+    for (auto invalid : {"#amk 2\n#option amk109hotpatch\n#0 r4",
+                         "#amk 4\n#0 r4\n#option amk109hotpatch",
+                         "#amk 4\n#option amk109hotpatchX\n#0 r4",
+                         "#amk 4\n#0 $FA $7F $FF r4", "#amk 4\n#0 t5,0 r4",
+                         "#0 r4", "#amk 2\n#0 o0 r4", "#amk 2\n#0 [r4]0", "#amk 2\n#0 q3 r4",
                          "#amk 2\n#0 r=-5", "#amk 2\n#0 $F1 $10 $00 $00 r4", "#amk 2\n#0 (2)3 r4",
                          "#amk 2\n#0 [r4 [r8]2]2", "#amk 2\n#0 $FF r4", "#amk 2\n#0 t0 r4",
                          "#amk 2\n#0 @30 r4", "#amk 2\n#0 *2 r4", "#amk 2\n#0 \"X=X\" X",
@@ -39,6 +44,34 @@ int main() {
     if (compile("#amk 2\n#define P 1\n#0 #if P == 1 y12 #endif r4").bytes !=
         compile("#amk 2\n#0 y12 r4").bytes)
         ++errors;
+    const std::string patched = "#amk 4\r\n#option AMK109HotPatch ; comment\r\n";
+    auto dry = compile(patched + "#3 $F4$01c8");
+    auto wet = compile(patched + "#3 $F1 $02 $20 $01 c8");
+    auto has_setup = [](const Song &song, int reserve) {
+        const Bytes setup{0xfa, 4, uint8_t(reserve), 0xfa, 6, 1, 0xfa, 0x7f, 1};
+        return song.bytes.at(6) == 0 && song.bytes.at(12) == 22 &&
+               song.bytes.size() >= 22 + setup.size() &&
+               std::equal(setup.begin(), setup.end(), song.bytes.begin() + 22);
+    };
+    if (!dry.echo_disabled || !has_setup(dry, 0x80) || wet.echo_disabled || wet.echo != 2 ||
+        !has_setup(wet, 2)) {
+        std::cerr << "Incorrect hotpatch or echo initialization\n";
+        ++errors;
+    }
+    auto equivalent = [&](std::string a, std::string b) {
+        if (compile("#amk 4\n" + a).bytes != compile("#amk 4\n" + b).bytes) {
+            std::cerr << "Different bytecode: " << a << " and " << b << "\n";
+            ++errors;
+        }
+    };
+    equivalent("#0 $F4$01c8", "#0 $F4 $01 c8");
+    equivalent("#0 l=15. R", "#0 r=22");
+    equivalent("#0 l8. C", "#0 c=36");
+    equivalent("#0 v8,80 w12,120 t16,40 r4", "#0 $E8$08$50 $E1$0C$78 $E3$10$28 r4");
+    equivalent("#0 (!!0) (!!-1) (!!1) r4", "#0 $FC$00$00$00$00 $FC$00$00$08$00 $FC$00$00$07$00 r4");
+    equivalent("#tempoimmunity\n#0 r4", "#option tempoimmunity\n#0 r4");
+    equivalent("#halvetempo\n#halvetempo\n#0 r4", "#option dividetempo 4\n#0 r4");
+    equivalent("#0 $FA$7F$01 r4", "#0 $FA $7F $01 r4");
     auto loop = compile("#amk 2\n#0 [r4]2");
     if (loop.link(0x1000) == loop.link(0x2000)) ++errors;
     try {

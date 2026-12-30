@@ -61,25 +61,42 @@ void renumber(Bytes &rom) {
 struct Patch {
     std::ostringstream source;
     map<string, Bytes> files;
+    map<Bytes, string> blocks;
+    int remaining = 0;
+
+    // Quasar limits the number of freespace allocations per patch. Pack labels and
+    // binaries together without crossing a LoROM bank or its eight-byte RATS tag.
+    void reserve(int size) {
+        if (size > remaining) {
+            source << "freedata\n";
+            remaining = 0x8000 - 8;
+        }
+        remaining -= size;
+    }
     void list(const Image &img, string label, bool boot) {
         vector<string> names;
         auto block = [&](int start, int size) {
-            string name = label + "_block" + std::to_string(names.size());
-            names.push_back(name);
-            Bytes &data = files[name + ".bin"];
+            Bytes data;
             emit(data, {size, size >> 8, start, start >> 8});
             data.insert(data.end(), img.ram.begin() + start, img.ram.begin() + start + size);
+            auto [it, fresh] = blocks.try_emplace(std::move(data));
+            if (fresh) {
+                it->second = label + "_block" + std::to_string(names.size());
+                reserve(it->first.size());
+                source << it->second << ":\n incbin \"" << it->second << ".bin\"\n";
+                files.emplace(it->second + ".bin", it->first);
+            }
+            names.push_back(it->second);
         };
         // Each upload must fit inside a LoROM bank, including its RATS tag.
         for (int at = boot ? 0x400 : img.dir; at < img.end; at += 0x7000)
             block(at, std::min(0x7000, img.end - at));
         block(0x3f0, boot ? 16 : 5);
-        source << "freedata\n" << label << ":\n db " << names.size() + 1 << "\n";
+        reserve(1 + 3 * (names.size() + 1) + 4);
+        source << label << ":\n db " << names.size() + 1 << "\n";
         for (auto &name : names)
             source << " dl " << name << "\n";
         source << " dl " << label << "_jump\n" << label << "_jump:\n dw $0000, $0400\n";
-        for (auto &name : names)
-            source << "freedata\n" << name << ":\n incbin \"" << name << ".bin\"\n";
     }
 };
 } // namespace
@@ -109,7 +126,11 @@ Bytes insert(const Project &p, const Build &build, Bytes rom) {
     auto base = base_image(p, build);
     Patch plan;
     auto boot = base;
-    boot.local(p, compile("#amk 2\n#0 r1"));
+    // No song runs at boot. Only resident global songs can request echo here.
+    Song startup;
+    startup.groups = {"default"};
+    startup.echo_disabled = true;
+    boot.local(p, startup);
     put(boot.ram, 0x3f0, 0);
     plan.list(boot, "BootList", true);
     std::array<bool, 256> global{};

@@ -19,6 +19,7 @@ struct Song {
     std::vector<std::string> groups, samples;
     std::string path;
     std::map<std::string, std::string> tags;
+    bool echo_disabled = false;
     Bytes link(int address) const;
 };
 Song compile(std::string_view source,

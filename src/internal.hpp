@@ -63,7 +63,7 @@ struct Reader {
         while (std::isspace((unsigned char)peek()) || peek() == '|')
             ++pos;
     }
-    int number(int max = 255, int min = 0, int radix = 10, size_t digits = 10) {
+    [[nodiscard]] int number(int max = 255, int min = 0, int radix = 10, size_t digits = 10) {
         int n = 0;
         auto token = s.substr(pos, digits);
         auto [p, e] = std::from_chars(token.data(), token.data() + token.size(), n, radix);
@@ -72,8 +72,8 @@ struct Reader {
         pos += p - token.data();
         return n;
     }
-    int hex() { return number(255, 0, 16, 2); }
-    int byte() {
+    [[nodiscard]] int hex() { return number(255, 0, 16, 2); }
+    [[nodiscard]] int byte() {
         skip();
         require('$');
         return hex();
@@ -109,6 +109,7 @@ void load_stock(Project &project, const Bytes &rom);
 struct Image {
     Bytes ram = Bytes(65536);
     int end = 0x400, dir = 0, echo = 0;
+    bool globals_echo_free = true;
     map<Bytes, int> samples;
     int add(const Bytes &data, int skip = 0);
     void local(const Project &project, const Song &song);

@@ -57,6 +57,7 @@ jobs:
         run: |
           opts=()
           case "$RUNNER_OS" in
+            Linux) opts=(-DPULSAR_REQUIRE_PLAYBACK=ON) ;;
             Windows) opts=(-A x64) ;;
             macOS)
               # Homebrew's single-architecture libgme cannot link to a universal test.
@@ -97,7 +98,9 @@ jobs:
           fi
           suffix=""
           if [[ "$RUNNER_OS" == Windows ]]; then suffix=".exe"; fi
-          python tests/integration.py "$dir/pulsar$suffix"
+          python -B tests/integration.py "$dir/pulsar$suffix"
+          cp tests/managed/{Program.cs,Test.csproj} "$dir/"
+          (cd "$dir" && dotnet run -c Release -- --packaged)
       - uses: actions/upload-artifact@v7
         with:
           path: ${{ env.ARCHIVE }}

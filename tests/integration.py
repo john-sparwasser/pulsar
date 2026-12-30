@@ -5,11 +5,13 @@ import subprocess
 import sys
 import tempfile
 
+from fixture import brr, fixture
+
 EXE = pathlib.Path(sys.argv[1]).absolute()
 
 
 def run(*args, ok=True):
-    p = subprocess.run([EXE, *args], cwd=root, capture_output=True, text=True, timeout=20)
+    p = subprocess.run([EXE, *args], cwd=root, capture_output=True, text=True, timeout=20, check=False)
     assert (p.returncode == 0 if ok else p.returncode == 1), (args, p.stdout, p.stderr)
     return p.stdout if ok else p.stderr
 
@@ -18,25 +20,10 @@ def word(buf, pos):
     return struct.unpack_from("<H", buf, pos)[0]
 
 
-def fixture():
-    rom = bytearray(0x80000)
-    rom[0x7FD5] = 0x20
-    rom[0x7FD7] = 9
-    for offset, val in [(0xe8,0), (0xfd,0), (0x10e,0xb1), (0x148,0xd6), (0x159,0)]:
-        rom[offset:offset+3] = bytes([0xa9,val,0x8d])
-    rom[0x179:0x17c] = b'\xad\xfb\x1d'
-    rom[0x14b3] = 0x15
-    directory = struct.pack("<HH", 0x8100, 0x8100) * 20
-    data = struct.pack("<HH",80,0x8000) + directory + struct.pack("<HH",9,0x8100) + brr[2:]
-    rom[0x78000:0x78000+len(data)] = data
-    return rom
-
-
 with tempfile.TemporaryDirectory() as tmp:
     root = pathlib.Path(tmp)
     for directory in ("samples","music","1DF9"):
         (root / directory).mkdir()
-    brr = b'\0\0' + bytes.fromhex('930123456789abcdef')
     (root / "samples/test.brr").write_bytes(brr)
     (root / "Addmusic_sample groups.txt").write_text('#default { "test.brr"! "test.brr" }')
     (root / "Addmusic_list.txt").write_text("Globals:\n01 global.txt\nLocals:\n0A test.txt\n0B same.txt\n")
@@ -103,3 +90,77 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "test.txt" in run("--check",ok=False)
     (root / "Addmusic_list.txt").write_text("Locals:\n01 ../x.txt")
     assert "invalid resource" in run("--check",ok=False)
+
+    # No echo allows data in the final page of ARAM. Even a zero-delay echo
+    # setup writes there, so a song using it must still leave that page free.
+    (root / "samples/test.brr").write_bytes(brr)
+    path = root / "music/test.txt"
+    patched = "#amk 4\n#option amk109hotpatch\n"
+    pad = f"#pad ${0xff00-base:04X}\n"
+    path.write_text(patched + pad + "#0 r4")
+    run("--spc", path, "full.spc")
+    full = (root / "full.spc").read_bytes()
+    assert full[0x100+0xff00:0x100+0xff09] == brr[2:]
+    for source in ("#amk 4\n" + pad + "#0 r4", patched + pad + "#0 $F1 $00 $00 $00 r4"):
+        path.write_text(source)
+        assert "echo buffer" in run("--spc",path,"bad.spc",ok=False)
+
+    path.write_text(patched + pad + "#0 $FA $04 $80 r4")
+    run("--spc", path, "explicit-dry.spc")
+
+    # Exercise the actual patched ROM, including Asar's allocation and bank limits.
+    manifest = root / "Addmusic_list.txt"
+    manifest.write_text("Globals:\n01 global.txt\nLocals:\n02 test.txt\n")
+    path.write_text(patched + "#0 r4")
+    glob = root / "music/global.txt"
+    glob.write_text(patched + '#samples { "absent.brr" }\n#0 r4')
+    assert "absent.brr" in run("base.sfc", "missing.sfc", ok=False)
+    assert not (root / "missing.sfc").exists()
+    custom = bytes.fromhex("9301030507090b0d0f")
+    (root / "samples/absent.brr").write_bytes(b"\0\0" + custom)
+    run("base.sfc", "global.sfc")
+    assert custom in (root / "global.sfc").read_bytes()[0x80000:]
+
+    # 40 unique slots used to exceed 125 freespace allocations. Exercise all 254.
+    slots = []
+    for slot in range(1, 255):
+        name = f"local{slot}.txt"
+        (root / "music" / name).write_text(patched + f"#0 v{slot} r4")
+        slots.append(f"{slot:02X} {name}\n")
+    manifest.write_text("Locals:\n" + "".join(slots))
+    run("base.sfc", "many.sfc")
+    result = (root / "many.sfc").read_bytes()
+    assert word(result, 0x7fde) == sum(result) & 0xffff
+    for slot in (1, 40, 254):
+        assert bytes([0xE7,slot,0x30,0x7F,0xC7,0]) in result[0x80000:]
+
+    # Large identical uploads must share space and large unique ones must expand cleanly.
+    path.write_text(patched + "#pad $4000\n#0 r4")
+    manifest.write_text("Locals:\n" + "".join(f"{i:02X} test.txt\n" for i in range(1, 255)))
+    run("base.sfc", "shared.sfc")
+    assert (root / "shared.sfc").stat().st_size == 0x100000
+    manifest.write_text("Locals:\n" + "".join(slots[:34]))
+    for slot in range(1, 35):
+        (root / "music" / f"local{slot}.txt").write_text(patched + f"#pad $4000\n#0 v{slot} r4")
+    run("base.sfc", "expanded.sfc")
+    expanded = (root / "expanded.sfc").read_bytes()
+    assert len(expanded) >= 0x200000 and len(expanded) == 1024 << expanded[0x7fd7]
+    assert word(expanded, 0x7fde) == sum(expanded) & 0xffff
+
+    # Boot has no local music. Fill the end of ARAM with the last default
+    # sample, which is safe when no global song can turn on echo.
+    groups.write_text('#default { "test.brr" }')
+    manifest.write_text("Locals:\n01 test.txt\n")
+    path.write_text(patched + "#samples {}\n#0 r4")
+    run("base.sfc", "boot.sfc")
+    boot = (root / "boot.sfc").read_bytes()
+    # Locate the upload of the 16-byte boot info record at ARAM $03F0.
+    info = boot.index(struct.pack("<HHH", 16, 0x3f0, 0), 0x80000) + 4
+    sample_start = (boot[info + 4] << 8) + 4
+    blocks = (65536 - sample_start) // 9
+    assert 0xff00 < sample_start + 9 * blocks <= 65536
+    large = bytes(2 + 9 * (blocks - 1)) + brr[2:]
+    (root / "samples/test.brr").write_bytes(large)
+    run("base.sfc", "dry-boot.sfc")
+    (root / "samples/test.brr").write_bytes(bytes(9) + large)
+    assert "ARAM" in run("base.sfc", "oversize.sfc", ok=False)
