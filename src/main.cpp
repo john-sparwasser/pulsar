@@ -3,6 +3,11 @@
 #include <cstdio>
 #include <iostream>
 #include <set>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#include <sys/stat.h>
+#endif
 namespace {
 using namespace pulsar;
 constexpr auto usage = R"(Pulsar 0.1
@@ -16,7 +21,17 @@ constexpr auto usage = R"(Pulsar 0.1
 Use --project DIR to select the project folder. Output paths must be new.
 )";
 void write_new(const fs::path &path, const Bytes &data) {
+#ifdef _WIN32
+    // The legacy Windows CRT can silently ignore the "x" in fopen("wbx").
+    int fd = _wopen(path.c_str(), _O_WRONLY | _O_BINARY | _O_CREAT | _O_EXCL, _S_IREAD | _S_IWRITE);
+    auto *f = fd < 0 ? nullptr : _fdopen(fd, "wb");
+    if (!f && fd >= 0) {
+        _close(fd);
+        fs::remove(path);
+    }
+#else
     auto *f = std::fopen(path.string().c_str(), "wbx");
+#endif
     if (!f) fail("cannot create " + path.string() + " (output must be new)");
     bool ok = std::fwrite(data.data(), 1, data.size(), f) == data.size();
     if (std::fclose(f) || !ok) {

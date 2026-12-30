@@ -49,6 +49,10 @@ set_target_properties(music PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_library(pulsar_native SHARED src/api.cpp)
 target_compile_definitions(pulsar_native PRIVATE PULSAR_EXPORTS)
 target_link_libraries(pulsar_native PRIVATE music)
+if(WIN32)
+  # Keep the DLL name used by DllImport consistent across MSVC and MinGW.
+  set_target_properties(pulsar_native PROPERTIES PREFIX "")
+endif()
 
 # A portable installation keeps Quasar replaceable beside the executable.
 if(APPLE)
