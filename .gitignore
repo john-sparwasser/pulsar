@@ -1,0 +1,4 @@
+/build*/
+.DS_Store
+/tests/managed/bin/
+/tests/managed/obj/

@@ -1,0 +1,2 @@
+constexpr char engine_source[] = R"asm(@ENGINE@)asm";
+constexpr char hooks_source[] = R"asm(@HOOKS@)asm";

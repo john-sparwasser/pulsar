@@ -1,0 +1,575 @@
+#include "internal.hpp"
+#include <cmath>
+#include <optional>
+
+namespace amk {
+Bytes Song::link(int address) const {
+    if (address < 0 || address > 65535 || bytes.size() > 65536u - address) fail("song exceeds ARAM");
+    auto out = bytes;
+    for (int p : relocations)
+        put(out, p, address + word(bytes, p));
+    return out;
+}
+namespace {
+constexpr int stock[] = {0,  1,  2,  3, 4, 7, 8,  9, 5, 10, 11, 1,  16, 12, 13,
+                         18, 12, 17, 1, 0, 0, 15, 6, 6, 14, 14, 11, 11, 11, 14};
+struct Stream {
+    Bytes data;
+    int duration = 0, velocity = -1, intro = -1;
+    bool slide = false;
+    vector<std::pair<int, int>> calls;
+    void forget() {
+        duration = 0;
+        velocity = -1;
+    }
+    void pointer(int sub) {
+        calls.emplace_back(data.size(), sub);
+        emit(data, {0, 0});
+    }
+};
+struct Channel {
+    Stream main;
+    int octave = 4, length = 8, velocity = 127, instrument = -1, drum = -1;
+    std::optional<int> tune;
+    bool started = false;
+};
+struct Parser : Reader {
+    const GroupSizes &sizes;
+    Song song;
+    Bytes instruments, options;
+    int pad = 0;
+    int version = -1, divisor = 1, group_count = 0;
+    bool declared = false, louder = false, loop = true, am4 = false, notes = false, selected = false;
+    std::array<Channel, 8> channels;
+    Channel *ch = &channels[0];
+    vector<Stream> subs;
+    map<int, int> labels;
+    std::optional<int> loop_tune;
+    int last = -1;
+    Parser(string_view src, const GroupSizes &g) : Reader{src}, sizes(g) {}
+    Song run() {
+        skip();
+        while (!end()) {
+            if (take('#'))
+                directive();
+            else if (s.substr(pos, 2) == "(!" && !selected) {
+                pos += 2;
+                int key = 65536 + number(65535);
+                require(')');
+                require('[');
+                subroutine(key, false, true);
+            } else {
+                ch->started = true;
+                item(ch->main, false, false, false, 0);
+            }
+            skip();
+        }
+        if (version < 0) error("missing #amk, #am4 or #amm");
+        if (!notes) error("song has no note data");
+        if (!declared) song.groups.push_back("default");
+        return finish();
+    }
+    void directive() {
+        if (digit()) {
+            ch = &channels[number(7)];
+            ch->main.duration = 0;
+            selected = true;
+            return;
+        }
+        auto d = name();
+        skip();
+        if (d == "amk")
+            version = number(255, 1);
+        else if (d == "am4" || d == "amm") {
+            version = 0;
+            am4 = d == "am4";
+        } else if (d == "louder")
+            louder = true;
+        else if (d == "path")
+            song.path = quoted();
+        else if (d == "pad") {
+            take('$');
+            pad = number(65535, 0, 16);
+        } else if (d == "halvetempo")
+            divisor = 2;
+        else if (d == "option") {
+            auto opt = name();
+            skip();
+            if (opt == "noloop")
+                loop = false;
+            else if (opt == "smwvtable")
+                emit(options, {0xfa, 6, 0});
+            else if (opt == "tempoimmunity")
+                emit(options, {0xf4, 7});
+            else if (opt == "dividetempo")
+                divisor = number(255, 1);
+            else
+                error("unknown option " + opt);
+        } else if (d == "samples" || d == "instruments" || d == "spc") {
+            require('{');
+            skip();
+            if (d == "samples") declared = true;
+            while (!take('}')) {
+                if (d == "spc") {
+                    require('#');
+                    auto key = name();
+                    song.tags[key] = quoted();
+                } else if (d == "instruments")
+                    instrument_definition();
+                else if (take('#')) {
+                    auto group = name();
+                    if (!sizes.contains(group)) error("unknown sample group " + group);
+                    group_count += sizes.at(group);
+                    song.groups.push_back(group);
+                } else
+                    song.samples.push_back(quoted());
+                if (group_count + song.samples.size() > 256) error("too many samples");
+                skip();
+            }
+        } else
+            error("unknown directive #" + d);
+    }
+    int sample() {
+        auto file = quoted();
+        auto it = std::find(song.samples.begin(), song.samples.end(), file);
+        if (it == song.samples.end()) error("undeclared sample " + file);
+        return group_count + (it - song.samples.begin());
+    }
+    void instrument_definition() {
+        if (instruments.size() >= 226 * 6) error("too many instruments");
+        if (take('@'))
+            instruments.push_back(stock[number(29)]);
+        else if (take('n'))
+            instruments.push_back(128 | number(31, 0, 16, 2));
+        else
+            instruments.push_back(sample());
+        for (int i = 0; i < 5; ++i)
+            instruments.push_back(byte());
+    }
+    void sequence(Stream &b, bool sub, bool triplet, bool remote, int depth, char close) {
+        if (depth > 16) error("nesting limit exceeded");
+        skip();
+        while (!take(close)) {
+            item(b, sub, triplet, remote, depth);
+            skip();
+        }
+    }
+    void item(Stream &b, bool sub, bool triplet, bool remote, int depth) {
+        if (b.data.size() > 65535) error("channel exceeds ARAM");
+        char c = next();
+        if ((c >= 'a' && c <= 'g') || c == 'r' || c == '^') {
+            if (remote || (!selected && version != 0)) error("note outside a channel");
+            note(b, c, triplet);
+            return;
+        }
+        switch (c) {
+        case 'o':
+            ch->octave = number(6, 1);
+            break;
+        case '<':
+        case '>':
+            shift(c);
+            break;
+        case 'h':
+            ch->tune = number(127, -128);
+            break;
+        case 'l':
+            ch->length = number(192, 1);
+            break;
+        case 'v':
+            emit(b.data, {0xe7, number()});
+            break;
+        case 'w':
+            emit(b.data, {0xe0, number()});
+            break;
+        case 'q':
+            ch->velocity = two_hex(1, 127);
+            b.velocity = -1;
+            break;
+        case 'n':
+            emit(b.data, {0xf8, two_hex(0, 31)});
+            break;
+        case 't':
+            command(b, {0xe2, (uint8_t)number(255, 1)});
+            break;
+        case 'p': {
+            int rate = number();
+            require(',');
+            int extent = number(), delay = 0;
+            if (take(',')) {
+                delay = rate;
+                rate = extent;
+                extent = number();
+            }
+            command(b, {0xde, (uint8_t)delay, (uint8_t)rate, (uint8_t)extent});
+            break;
+        }
+        case 'y': {
+            int v = number(20);
+            if (take(',')) {
+                v |= number(1) << 7;
+                require(',');
+                v |= number(1) << 6;
+            }
+            emit(b.data, {0xdb, v});
+            break;
+        }
+        case '@': {
+            int v = number();
+            if (v >= 30 && size_t(v - 30) >= instruments.size() / 6) error("undefined instrument");
+            ch->instrument = v;
+            ch->drum = -1;
+            if (v >= 21 && v <= 29)
+                ch->drum = v;
+            else
+                emit(b.data, {0xda, v});
+            break;
+        }
+        case '?':
+            if (!digit() || number() == 0) loop = false;
+            break;
+        case '/':
+            if (sub) error("intro inside loop");
+            b.intro = b.data.size();
+            b.duration = 0;
+            break;
+        case '$':
+            raw(b);
+            break;
+        case '{':
+            if (triplet) error("nested triplets");
+            sequence(b, sub, true, remote, depth + 1, '}');
+            break;
+        case '[':
+            if (take('[')) {
+                emit(b.data, {0xe6, 0});
+                b.forget();
+                sequence(b, sub, triplet, remote, depth + 1, ']');
+                require(']');
+                emit(b.data, {0xe6, number(255, 1) - 1});
+                b.forget();
+            } else {
+                if (sub) error("nested loop");
+                subroutine(-1, triplet, false);
+                call(b, last);
+            }
+            break;
+        case '(':
+            parenthesis(b, sub, triplet);
+            break;
+        case '*':
+            if (sub || last < 0) error("no loop to recall");
+            call(b, last);
+            break;
+        default:
+            error(string("unexpected character '") + c + "'");
+        }
+    }
+    void subroutine(int key, bool triplet, bool remote) {
+        // Loops share transposition, but restore the channel's current instrument.
+        auto inst = ch->instrument, drum = ch->drum;
+        std::swap(ch->tune, loop_tune);
+        int id = subs.size();
+        if (id >= 16384) error("too many loops");
+        Stream body;
+        sequence(body, true, triplet, remote, 1, ']');
+        subs.push_back(std::move(body));
+        std::swap(ch->tune, loop_tune);
+        ch->instrument = inst;
+        ch->drum = drum;
+        if (key >= 0 && !labels.emplace(key, id).second) error("duplicate label");
+        if (!remote) last = id;
+    }
+    void call(Stream &b, int id) {
+        b.data.push_back(0xe9);
+        b.pointer(id);
+        b.data.push_back(digit() ? number(255, 1) : 1);
+        b.forget();
+    }
+    void parenthesis(Stream &b, bool sub, bool triplet) {
+        skip();
+        if (peek() == '"') {
+            int index = sample();
+            skip();
+            require(',');
+            emit(b.data, {0xf3, index, byte()});
+            skip();
+            require(')');
+            return;
+        }
+        bool remote = take('!');
+        int key = number(65535);
+        skip();
+        if (remote) {
+            require(',');
+            skip();
+            int type = number(4, -1);
+            skip();
+            int arg = 0;
+            if (take(',')) {
+                skip();
+                arg = peek() == '$' ? byte() : rounded(length(triplet));
+                skip();
+            }
+            if (arg > 255) error("remote argument exceeds one byte");
+            require(')');
+            b.data.push_back(0xfc);
+            if (type == 0)
+                emit(b.data, {0, 0});
+            else if (labels.contains(65536 + key))
+                b.pointer(labels.at(65536 + key));
+            else
+                error("undefined remote code");
+            emit(b.data, {type, arg});
+            return;
+        }
+        require(')');
+        if (sub) error("nested loop call");
+        if (s.substr(pos, 2) != "[[" && take('[')) subroutine(key, triplet, false);
+        if (!labels.contains(key)) error("undefined loop label");
+        call(b, labels.at(key));
+    }
+    int two_hex(int min, int max) {
+        auto from = pos;
+        int value = number(max, min, 16, 2);
+        if (pos - from != 2) error("expected two hex digits");
+        return value;
+    }
+    void shift(char c) {
+        ch->octave += c == '<' ? -1 : 1;
+        if (ch->octave < 1 || ch->octave > 6) error("octave out of range");
+    }
+    int pitch(char c) {
+        if (c < 'a' || c > 'g') error("expected pitch");
+        int offset = 0;
+        switch (ch->instrument) {
+        case 2:
+            offset = -5;
+            break;
+        case 9:
+        case 12:
+            offset = 5;
+            break;
+        case 10:
+            offset = -6;
+            break;
+        case 15:
+            offset = -8;
+            break;
+        }
+        int acc = take('+') ? 1 : take('-') ? -1 : 0;
+        int n = 128 + 12 * (ch->octave - 1) + int(string_view("c d ef g a b").find(c)) + acc +
+                ch->tune.value_or(offset);
+        if (n < 128 || n > 197) error("pitch out of range");
+        return n;
+    }
+    double length(bool triplet) {
+        double n = take('=') ? number(65535) : 192.0 / (digit() ? number(65535, 1) : ch->length);
+        double extra = n;
+        while (take('.'))
+            n += (extra *= 0.5);
+        return triplet ? n * 2 / 3 : n;
+    }
+    int rounded(double n) {
+        if (n > 8300000) error("duration too long");
+        return int(n / divisor + 0.5);
+    }
+    void note(Stream &b, char c, bool triplet) {
+        int code = c == 'r' ? 199 : c == '^' ? 198 : pitch(c);
+        if (code < 198 && ch->drum >= 0) {
+            code = 187 + ch->drum;
+            ch->drum = -1;
+        }
+        double total = length(triplet), tail = 0;
+        bool bend = false, joined = false;
+        while (true) {
+            bend = c == '^' && peek() == '$' && s.size() - pos >= 3 && lower(s[pos + 1]) == 'd' &&
+                   lower(s[pos + 2]) == 'd';
+            skip();
+            if (peek() != '^' && !(code == 199 && lower(peek()) == 'r')) break;
+            c = lower(next());
+            tail = length(triplet);
+            total += tail;
+            joined = true;
+        }
+        bool slide = take('&');
+        if ((slide || bend) && joined) {
+            group(b, code, rounded(total - tail), false);
+            code = code == 199 ? 199 : 198;
+            total = tail;
+        }
+        group(b, code, rounded(total), slide || bend);
+        if (slide) b.slide = true;
+    }
+    void group(Stream &b, int code, int ticks, bool bend) {
+        if (!ticks) return;
+        notes = true;
+        if (b.slide) {
+            emit(b.data, {0xdd, 0, b.duration, code});
+            b.slide = false;
+        }
+        // A bend uses the last duration, so put a short remainder first.
+        int part = std::min(127, ticks);
+        if (bend && ticks % 127)
+            part = ticks % 127;
+        else if (!bend && ticks > 127 && ticks <= 254 && ticks % 2 == 0)
+            part = ticks / 2;
+        while (ticks) {
+            if (part != b.duration || b.velocity != ch->velocity) b.data.push_back(part);
+            if (b.velocity != ch->velocity) b.data.push_back(ch->velocity);
+            b.duration = part;
+            b.velocity = ch->velocity;
+            b.data.push_back(code);
+            if (code != 199) code = 198;
+            ticks -= part;
+            part = std::min(ticks, 127);
+        }
+    }
+
+    void raw(Stream &b) {
+        constexpr int count[] = {1, 1, 2, 3, 3, 0, 1, 2, 1, 2, 1, 3,  1, 1, 2, 3, 1, 3,
+                                 3, 2, 1, 3, 0, 3, 3, 2, 1, 8, 2, -1, 1, 2, 2, 2, 4};
+        int op = hex();
+        if (op < 128 && version == 0) return;
+        if (op < 0xda || op > 0xfc || op == 0xf7) error("unknown hex command");
+        Bytes v{(uint8_t)op};
+        for (int i = 0, n = count[op - 0xda]; i < n; ++i) {
+            skip();
+            if (op == 0xdd && i == 2 && peek() != '$') {
+                while (peek() == '<' || peek() == '>')
+                    shift(next());
+                v.push_back(pitch(lower(next())));
+            } else
+                v.push_back(byte());
+            if (op == 0xfb && i == 0) n = v[1] < 128 ? v[1] + 2 : 3;
+        }
+        if (am4 && op == 0xed && v[1] >= 128) {
+            int last_byte = byte();
+            if (v[1] == 0x81)
+                emit(b.data, {0xfa, 2, v[2]});
+            else if (v[1] != 0x80)
+                error("unsupported AM4 memory operation");
+            else if (v[2] != 0x6d && v[2] != 0x7d)
+                emit(b.data, {0xf6, v[2], last_byte});
+            return;
+        }
+        command(b, std::move(v));
+    }
+    void command(Stream &b, Bytes v) {
+        switch (v[0]) {
+        case 0xda:
+            ch->instrument = v[1];
+            ch->drum = -1;
+            break;
+        case 0xe6:
+        case 0xe9:
+            b.forget();
+            break;
+        case 0xef:
+            std::rotate(v.begin() + 1, v.begin() + 2, v.end());
+            break;
+        case 0xf4:
+            if (v[1] == 4 || v[1] > 9) error("unknown $F4 command");
+            break;
+        case 0xfa:
+            if (v[1] == 5 || v[1] > 6) error("unknown $FA command");
+            if (v[1] != 4) break;
+            [[fallthrough]];
+        case 0xf1: {
+            int delay = v[v[0] == 0xfa ? 2 : 1];
+            if (delay > 15) error("echo delay exceeds 15");
+            song.echo = std::max(song.echo, delay);
+            break;
+        }
+        case 0xdd:
+        case 0xe3:
+        case 0xeb:
+        case 0xec:
+            v[2] /= divisor;
+            [[fallthrough]];
+        case 0xdc:
+        case 0xe1:
+        case 0xe8:
+        case 0xea:
+        case 0xf2:
+        case 0xe2:
+            v[1] /= divisor;
+            break;
+        case 0xde:
+        case 0xe5:
+            v[1] /= divisor;
+            v[2] = std::min(255, v[2] * divisor);
+            break;
+        case 0xfb:
+            v[2] /= divisor;
+            break;
+        }
+        if ((v[0] == 0xe2 && !v[1]) || (v[0] == 0xe3 && !v[2])) error("zero tempo");
+        append(b.data, v);
+    }
+    void pointer(int at, int target) {
+        if (target > 65535) error("song exceeds ARAM");
+        put(song.bytes, at, target);
+        song.relocations.push_back(at);
+    }
+    Song finish() {
+        int first = -1;
+        bool intro = false;
+        for (int i = 0; i < 8; ++i) {
+            auto &c = channels[i];
+            if (first < 0 && (!c.main.data.empty() || (i == 0 && c.started))) first = i;
+            intro |= c.main.intro >= 0;
+        }
+        if (first < 0) error("no playable channel");
+        auto &out = song.bytes;
+        song.instruments = 4 + 2 * intro + 2 * loop;
+        out.resize(song.instruments);
+        append(out, instruments);
+        int table = out.size();
+        pointer(0, table);
+        if (intro) pointer(2, table + 16);
+        if (loop) {
+            out[song.instruments - 4] = 255;
+            pointer(song.instruments - 2, 2 * intro);
+        }
+        out.resize(table + (intro ? 32 : 16));
+        vector<std::pair<int, int>> fixups;
+        auto write = [&](const Stream &stream) {
+            for (auto [at, id] : stream.calls)
+                fixups.emplace_back(out.size() + at, id);
+            append(out, stream.data);
+            out.push_back(0);
+        };
+        for (int i = 0; i < 8; ++i) {
+            auto &stream = channels[i].main;
+            if (stream.data.empty() && i != first && (i != 0 || options.empty())) continue;
+            pointer(table + i * 2, out.size());
+            if (i == first) {
+                if (version >= 2) emit(out, {0xf4, 8});
+                emit(out, {0xfa, 4, 0});
+                if (louder) emit(out, {0xf4, 8});
+            }
+            if (i == 0) append(out, options);
+            if (intro)
+                pointer(table + 16 + i * 2,
+                        stream.intro < 0 ? word(out, table + i * 2) : int(out.size()) + stream.intro);
+            write(stream);
+        }
+        vector<int> addresses;
+        for (auto &s : subs) {
+            addresses.push_back(out.size());
+            write(s);
+        }
+        if (out.size() > 65535) error("song exceeds ARAM");
+        for (auto [at, id] : fixups)
+            pointer(at, addresses.at(id));
+        if (out.size() < size_t(pad)) out.resize(pad);
+        return std::move(song);
+    }
+};
+} // namespace
+Song compile(string_view source, const GroupSizes &sizes) {
+    auto input = preprocess(source);
+    return Parser(input, sizes).run();
+}
+} // namespace amk
