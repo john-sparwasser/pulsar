@@ -7,7 +7,7 @@
 #include <string_view>
 #include <vector>
 
-namespace amk {
+namespace pulsar {
 using Bytes = std::vector<uint8_t>;
 using GroupSizes = std::map<std::string, int>;
 
@@ -54,4 +54,4 @@ class Compiler {
 };
 Bytes spc(const Project &project, const Song &song, std::string title);
 Bytes insert(const Project &project, const Build &build, Bytes rom);
-} // namespace amk
+} // namespace pulsar

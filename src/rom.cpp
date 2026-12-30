@@ -1,7 +1,7 @@
 #include "internal.hpp"
 #include <set>
 #include <sstream>
-namespace amk {
+namespace pulsar {
 namespace {
 void check_rom(const Bytes &rom) {
     if (rom.size() < 0x80000 || rom.size() > 0x400000 || rom.size() % 0x8000 ||
@@ -143,4 +143,4 @@ Bytes insert(const Project &p, const Build &build, Bytes rom) {
     patch(rom, plan.source.str(), plan.files);
     return rom;
 }
-} // namespace amk
+} // namespace pulsar

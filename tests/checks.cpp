@@ -1,6 +1,6 @@
-#include "amk/music.hpp"
+#include "pulsar/music.hpp"
 #include <iostream>
-using namespace amk;
+using namespace pulsar;
 int main() {
     std::pair<std::string, std::string> cases[] = {
 #include "golden.inc"

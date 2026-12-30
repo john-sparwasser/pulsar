@@ -1,13 +1,13 @@
-#include "amk/music.hpp"
+#include "pulsar/music.hpp"
 #include <array>
 #include <gme/gme.h>
 #include <iostream>
 #include <memory>
 int main() {
     // One isolated note on a synthetic looping BRR waveform. No external game data.
-    amk::Project project;
+    pulsar::Project project;
     project.groups["default"] = {{0, 0, 0x93, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef}};
-    auto file = amk::spc(project, amk::compile("#amk 2\n#0 @0 c4 r4"), "Probe");
+    auto file = pulsar::spc(project, pulsar::compile("#amk 2\n#0 @0 c4 r4"), "Probe");
     Music_Emu *emu = nullptr;
     if (auto err = gme_open_data(file.data(), file.size(), &emu, 32000)) {
         std::cerr << err;

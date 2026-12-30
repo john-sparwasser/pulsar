@@ -1,11 +1,11 @@
 #pragma once
-#include "amk/music.hpp"
+#include "pulsar/music.hpp"
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <charconv>
 #include <stdexcept>
-namespace amk {
+namespace pulsar {
 namespace fs = std::filesystem;
 using std::map;
 using std::string;
@@ -114,4 +114,4 @@ struct Image {
     void local(const Project &project, const Song &song);
 };
 Image base_image(const Project &project, const Build &build);
-} // namespace amk
+} // namespace pulsar

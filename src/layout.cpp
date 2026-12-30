@@ -1,6 +1,6 @@
 #include "internal.hpp"
 #include <cstdio>
-namespace amk {
+namespace pulsar {
 int Image::add(const Bytes &data, int skip) {
     int start = end;
     if (data.size() - skip > ram.size() - end) fail("data exceeds ARAM");
@@ -118,7 +118,7 @@ Bytes spc(const Project &p, const Song &song, string title) {
     put(file, 0x25, engine().start);
     file[0x2b] = 0xef;
     field(0x2e, 32, title);
-    field(0x6e, 16, "amk-next");
+    field(0x6e, 16, "Pulsar");
     field(0xac, 5, "10000");
     for (auto &[key, value] : song.tags) {
         if (key == "title") field(0x2e, 32, string(value).append(32, '\0'));
@@ -138,4 +138,4 @@ Bytes spc(const Project &p, const Song &song, string title) {
     std::copy(img.ram.begin() + 0xffc0, img.ram.end(), file.begin() + 0x101c0);
     return file;
 }
-} // namespace amk
+} // namespace pulsar

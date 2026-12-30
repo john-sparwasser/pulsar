@@ -4,6 +4,6 @@
     <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../bindings/AmkNext.cs" />
+    <Compile Include="../../bindings/Pulsar.cs" />
   </ItemGroup>
 </Project>

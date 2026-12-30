@@ -56,6 +56,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert spc == (root / "SPCs/same.spc").read_bytes()
     assert len(spc) == 0x10200 and spc.startswith(b"SNES-SPC700")
     assert spc[0x2e:0x34] == b'Probe\0'
+    assert spc[0x6e:0x7e].rstrip(b'\0') == b'Pulsar'
     ram = spc[0x100:0x10100]
     start = word(spc, 0x25)
     assert 0x400 <= start < word(ram, 0x3fd) and any(ram[start:start+16])

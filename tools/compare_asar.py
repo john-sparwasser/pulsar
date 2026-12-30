@@ -41,7 +41,7 @@ def prepare(root, fixture, asar, empty):
         (root / "Addmusic_sound effects.txt").write_text("SFX1DF9:\nSFX1DFC:\n")
     for port in ("1DF9", "1DFC"):
         (root / "SPCs" / port).mkdir(parents=True)
-    # AddmusicK opens ./libasar.dylib. amk-next uses the versioned install name.
+    # AddmusicK opens ./libasar.dylib. Pulsar uses the versioned install name.
     for alias in ("libasar.dylib", "libasar.3.dylib"):
         (root / alias).symlink_to(asar)
     return dict(os.environ, DYLD_LIBRARY_PATH=str(root))
@@ -116,7 +116,7 @@ def verify(root, env, stock, candidate, address):
                 base == actual
                 and spc[0x100 + actual : 0x100 + actual + len(data)] != data
             ):
-                raise RuntimeError(f"{name}: unexpected amk-next SPC song bytes")
+                raise RuntimeError(f"{name}: unexpected Pulsar SPC song bytes")
             if base == address and data != expected[name]:
                 raise RuntimeError(f"{name}: different song bytes at ${base:04X}")
     print(
@@ -146,7 +146,7 @@ def main():
         "fixture", type=Path, help="local AddmusicK test directory with 13 MML files"
     )
     parser.add_argument("asar", type=Path, help="stock libasar.dylib")
-    parser.add_argument("candidate", type=Path, help="Release amk-next executable")
+    parser.add_argument("candidate", type=Path, help="Release Pulsar executable")
     parser.add_argument("--stock", type=Path, help="defaults to FIXTURE/addmusick")
     parser.add_argument("--rounds", type=int, default=21)
     args = parser.parse_args()
@@ -157,7 +157,7 @@ def main():
     asar = args.asar.resolve(strict=True)
     print("Asar SHA-256", hashlib.sha256(asar.read_bytes()).hexdigest())
     print(
-        f"Median of {args.rounds} runs after two warm-ups. Columns: AddmusicK, amk-next, ratio."
+        f"Median of {args.rounds} runs after two warm-ups. Columns: AddmusicK, Pulsar, ratio."
     )
     # Fixed origins from the stock 1.0.5 driver and these two manifests.
     for empty, address in [(False, 0x238D), (True, 0x19C5)]:

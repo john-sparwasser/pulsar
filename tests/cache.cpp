@@ -1,9 +1,9 @@
-#include "amk/music.hpp"
+#include "pulsar/music.hpp"
 #include <chrono>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
-using namespace amk;
+using namespace pulsar;
 namespace fs = std::filesystem;
 using namespace std::chrono;
 
@@ -11,7 +11,7 @@ struct Fixture {
     fs::path root;
     Fixture()
         : root(fs::temp_directory_path() /
-               ("amk-bench-" + std::to_string(steady_clock::now().time_since_epoch().count()))) {
+               ("pulsar-bench-" + std::to_string(steady_clock::now().time_since_epoch().count()))) {
         if (!fs::create_directory(root)) throw std::runtime_error("fixture collision");
         fs::create_directory(root / "music");
     }

@@ -1,7 +1,7 @@
 #include "internal.hpp"
 #include <cmath>
 #include <regex>
-namespace amk {
+namespace pulsar {
 namespace {
 bool condition(Reader &r, const map<string, int> &defines, string kind) {
     r.skip();
@@ -219,4 +219,4 @@ Bytes compile_effect(string_view source, bool no_end) {
     if (!no_end) out.push_back(0);
     return out;
 }
-} // namespace amk
+} // namespace pulsar

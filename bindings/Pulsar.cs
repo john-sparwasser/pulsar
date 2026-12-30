@@ -3,11 +3,11 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace AmkNext;
+namespace Pulsar;
 
 public static class Music
 {
-    [DllImport("amk_native", EntryPoint = "amk_compile", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport("pulsar_native", EntryPoint = "pulsar_compile", CallingConvention = CallingConvention.Cdecl)]
     private static extern int NativeCompile([MarshalAs(UnmanagedType.LPUTF8Str)] string source,
         int address, [Out] byte[] output, nuint capacity, [Out] byte[] error, nuint errorSize);
 

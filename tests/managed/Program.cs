@@ -1,6 +1,6 @@
 using System;
 using System.IO;
-using AmkNext;
+using Pulsar;
 
 var bytes = Music.Compile("#amk 2\n#0 c4");
 if (Convert.ToHexString(bytes) != "9323FF008D23A3230000000000000000000000000000F408FA0400307FA400")

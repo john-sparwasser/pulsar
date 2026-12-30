@@ -4,15 +4,15 @@
 #include <iostream>
 #include <set>
 namespace {
-using namespace amk;
-constexpr auto usage = R"(amk-next 0.1
-  amk-next --mml SONG [HEX_ADDRESS]        Print N-SPC bytes (default 238D)
-  amk-next --sfx FILE                      Print effect bytes
-  amk-next --spc SONG OUT.spc              Export one song
-  amk-next -norom [SONG ...]               Export to SPCs/ from music/
-  amk-next --check                         Compile Addmusic_list.txt
-  amk-next --bench [RUNS]                  Time cold and cached compilation
-  amk-next BASE.sfc OUTPUT.sfc             Insert into a copy of a LoROM
+using namespace pulsar;
+constexpr auto usage = R"(Pulsar 0.1
+  pulsar --mml SONG [HEX_ADDRESS]        Print N-SPC bytes (default 238D)
+  pulsar --sfx FILE                      Print effect bytes
+  pulsar --spc SONG OUT.spc              Export one song
+  pulsar -norom [SONG ...]               Export to SPCs/ from music/
+  pulsar --check                         Compile Addmusic_list.txt
+  pulsar --bench [RUNS]                  Time cold and cached compilation
+  pulsar BASE.sfc OUTPUT.sfc             Insert into a copy of a LoROM
 Use --project DIR to select the project folder. Output paths must be new.
 )";
 void write_new(const fs::path &path, const Bytes &data) {
@@ -136,7 +136,7 @@ int main(int argc, char **argv) {
         }
         run(root, args);
     } catch (const std::exception &e) {
-        std::cerr << "amk-next: " << e.what() << "\n";
+        std::cerr << "pulsar: " << e.what() << "\n";
         return 1;
     }
 }

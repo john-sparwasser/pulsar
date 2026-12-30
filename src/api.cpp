@@ -1,13 +1,13 @@
-#include "amk/api.h"
-#include "amk/music.hpp"
+#include "pulsar/api.h"
+#include "pulsar/music.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <stdexcept>
-extern "C" int amk_compile(const char *source, int address, unsigned char *out, size_t capacity,
-                           char *error, size_t error_size) {
+extern "C" int pulsar_compile(const char *source, int address, unsigned char *out, size_t capacity,
+                              char *error, size_t error_size) {
     try {
         if (!source || !out) throw std::invalid_argument("missing compiler buffer");
-        auto bytes = amk::compile(source).link(address);
+        auto bytes = pulsar::compile(source).link(address);
         if (bytes.size() > capacity) throw std::length_error("output buffer too small");
         std::copy(bytes.begin(), bytes.end(), out);
         return static_cast<int>(bytes.size());

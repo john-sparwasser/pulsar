@@ -5,7 +5,7 @@
 #include <set>
 #include <sstream>
 #include <thread>
-namespace amk {
+namespace pulsar {
 template <class Buffer> static Buffer read_file(const fs::path &path) {
     std::ifstream in(path, std::ios::binary | std::ios::ate);
     auto n = in.tellg();
@@ -195,4 +195,4 @@ Build Compiler::build(const Project &project) {
     cache = std::move(next);
     return result;
 }
-} // namespace amk
+} // namespace pulsar

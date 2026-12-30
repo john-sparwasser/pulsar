@@ -2,7 +2,7 @@
 #include <cmath>
 #include <optional>
 
-namespace amk {
+namespace pulsar {
 Bytes Song::link(int address) const {
     if (address < 0 || address > 65535 || bytes.size() > 65536u - address) fail("song exceeds ARAM");
     auto out = bytes;
@@ -572,4 +572,4 @@ Song compile(string_view source, const GroupSizes &sizes) {
     auto input = preprocess(source);
     return Parser(input, sizes).run();
 }
-} // namespace amk
+} // namespace pulsar

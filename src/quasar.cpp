@@ -3,7 +3,7 @@
 #include <asar.h>
 #include <mutex>
 extern "C" bool asar_init();
-namespace amk {
+namespace pulsar {
 namespace {
 // Quasar owns process-wide label and error tables. Consume them before releasing the lock.
 std::mutex gate;
@@ -13,7 +13,7 @@ void assemble(Bytes &rom, const string &source, const map<string, Bytes> &files,
         return api >= 303 && api < 400 && asar_init();
     }();
     if (!ready) fail("requires Quasar with Asar API 3.03 or compatible");
-    const string root = (fs::current_path() / "amk-memory").generic_string() + "/";
+    const string root = (fs::current_path() / "pulsar-memory").generic_string() + "/";
     string entry = root + "main.asm";
     vector<string> names;
     names.reserve(files.size());
@@ -63,4 +63,4 @@ void patch(Bytes &rom, string source, const map<string, Bytes> &files) {
     std::lock_guard lock(gate);
     assemble(rom, string("!HighSong = 0\n") + hooks_source + "\n" + source, files, true);
 }
-} // namespace amk
+} // namespace pulsar
