@@ -99,6 +99,12 @@ jobs:
           suffix=""
           if [[ "$RUNNER_OS" == Windows ]]; then suffix=".exe"; fi
           python -B tests/integration.py "$dir/pulsar$suffix"
+          "$dir/pulsar$suffix" --project "$dir" --spc "$dir/examples/music/silence.txt" example.spc
+          python -B "$dir/tools/check_library.py" "$dir/pulsar$suffix" "$dir" --songs "$dir/examples/music"
+          cmake -S "$dir/examples/native" -B smoke
+          cmake --build smoke --config Release
+          ctest --test-dir smoke -C Release --output-on-failure --no-tests=error
+          dotnet run --project "$dir/examples/dotnet" -c Release
           cp tests/managed/{Program.cs,Test.csproj} "$dir/"
           (cd "$dir" && dotnet run -c Release -- --packaged)
       - uses: actions/upload-artifact@v7
@@ -125,5 +131,9 @@ jobs:
         run: |
           cd dist
           sha256sum Pulsar-* > SHA256SUMS
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists for $GITHUB_REF_NAME"
+            exit 0
+          fi
           gh release create "$GITHUB_REF_NAME" Pulsar-* SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Pulsar $GITHUB_REF_NAME" --notes ""

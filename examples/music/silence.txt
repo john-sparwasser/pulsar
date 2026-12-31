@@ -1,0 +1,4 @@
+#amk 4
+#option amk109hotpatch
+#samples { }
+#0 r4

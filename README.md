@@ -4,9 +4,13 @@ A C++23 compiler and ROM inserter for AddmusicK projects. This early version tar
 AddmusicK 1.0.5 song data and supports selected 1.0.9 features. It uses a sound
 driver derived from Pipe Dream and calls Quasar in process. It includes no ROM, stock music pack or AddmusicK executable.
 
+[Integrate Pulsar into your project](INTEGRATION.md) with the CLI, Python, C, C++ or .NET.
+The release includes working examples.
+
 ## Downloads
 
-Open a successful [Pulsar build](https://github.com/john-sparwasser/pulsar/actions/workflows/build.yml?query=branch%3Amain)
+Download [Pulsar 0.1.0 Preview 1](https://github.com/john-sparwasser/pulsar/releases/tag/v0.1.0-preview.1).
+For newer commits, open a successful [Pulsar build](https://github.com/john-sparwasser/pulsar/actions/workflows/build.yml?query=branch%3Amain)
 and choose an artifact. GitHub requires sign-in for Actions downloads.
 
 | Platform | Archive |
@@ -54,6 +58,21 @@ direct-page addressing, echo resets and upload guards. Run `ctest --test-dir bui
 
 The suite requires no game data. Physical hardware playback remains unverified.
 
+### Test a local song collection
+
+Use Python 3.8 or later. In the extracted release, replace `build/pulsar` with `./pulsar`.
+
+```sh
+python3 tools/check_library.py build/pulsar /path/to/project
+```
+
+The checker exports each `.txt` and `.mml` file under `music/` to a temporary SPC.
+Use `--songs /path/to/folder` to test a different folder with the same project samples.
+Keep each song's BRR files and subfolders together. Exclude unrelated text files.
+The checker reports failures and returns a nonzero exit code if any export fails.
+It checks export only. Listen to the SPC separately to check playback.
+Review diagnostics for private paths before sharing them.
+
 ## CLI
 
 Run from the project folder or use `--project DIR` to set the root for manifests and
@@ -98,6 +117,13 @@ The compiler also accepts `#option nspcvtable`, `smwvtable`, `tempoimmunity`,
 (`v`, `w`, `t`), remote resets (`(!!0)`, `(!!-1)`, `(!!1)`) and dotted or
 exact default lengths (`l8.`, `l=24`). Pulsar uses its own SPC driver, so
 playback can differ from AddmusicK.
+
+Additional [1.0.9 features](https://github.com/KungFuFurby/AddMusicKFF/blob/1.0.9/readme_files/changelog.html)
+include direct remote GAIN (`$FC`), hotpatch presets 0–7 (`$FA $7F`), individual flags
+(`$FA $FE`), tremolo off (`$FD`) and pitch envelope off (`$FE`). The compiler accepts
+a trailing `#amk 4` and octave changes in `$DD` targets. Use parser version 4 for beta syntax.
+Pulsar does not implement user-defined hotpatch presets or reproduce every legacy driver quirk.
+For individual samples, Pulsar checks the project sample folder and then the song folder.
 
 ## Library and performance
 
