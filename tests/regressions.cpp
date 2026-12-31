@@ -54,11 +54,18 @@ int main() {
           "a default length before the first channel must reach every channel");
     check(compile("#amk 2\n#0 l4 o5 c >\n#1 d").bytes == compile("#amk 2\n#0 l4 o5 c >\n#1 l4 o6 d").bytes,
           "octave and default length must continue in the next channel");
+    check(compile("#am4\n#0 l4 o5 c\n#1 d").bytes == compile("#am4\n#0 l4 o5 c\n#1 l8 o4 d").bytes,
+          "octave and default length must not continue in an older song");
+    check(compile("#am4\n#0 h2 [c4]2 d4").bytes == compile("#am4\n#0 [c4]2 h2 d4").bytes,
+          "loops in an older song must keep their own transposition");
     auto ends_with = [](const Bytes &all, const Bytes &tail) {
         return all.size() >= tail.size() && std::equal(tail.rbegin(), tail.rend(), all.rbegin());
     };
     check(ends_with(compile("#amk 1\n#0 $FC $08 $B3 c4").bytes, {0xf4, 9, 0, 0xfa, 1, 0xb3, 0}),
           "#amk 1 gain must become remote code");
+    // The loop's body keeps the place its call names, before the remote code found inside it.
+    check(ends_with(compile("#amk 1\n#0 [$FC $08 $B3 c4]2").bytes, {0xf4, 9, 0, 0xfa, 1, 0xb3, 0}),
+          "a loop with #amk 1 gain must play its own notes");
 
     // Exactly 64 KiB fits only if every song that shares the image leaves echo off.
     Project p;

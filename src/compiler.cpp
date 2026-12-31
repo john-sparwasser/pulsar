@@ -48,6 +48,7 @@ struct Parser : Reader {
     Channel *ch = &channels[0];
     vector<Stream> subs;
     map<int, int> labels;
+    std::optional<int> loop_tune;
     int last = -1;
     map<int, int> gain_code;
     Parser(string_view src, const GroupSizes &g, const GroupFiles &f) : Reader{src}, sizes(g), files(f) {}
@@ -108,11 +109,13 @@ struct Parser : Reader {
     void directive() {
         if (digit()) {
             // Octave and default length continue from the previous channel in the text.
-            // AddmusicK 1.0.5 resets them, but songs made for later versions omit them.
+            // AddmusicK 1.0.5 resets them, but #amk songs made for later versions omit them.
             auto &previous = *ch;
             ch = &channels[number(7)];
-            ch->octave = previous.octave;
-            ch->default_ticks = previous.default_ticks;
+            if (version) {
+                ch->octave = previous.octave;
+                ch->default_ticks = previous.default_ticks;
+            }
             ch->main.duration = 0;
             selected = true;
             return;
@@ -186,15 +189,17 @@ struct Parser : Reader {
         auto it = std::find(song.samples.begin(), song.samples.end(), file);
         if (it != song.samples.end()) return group_count + (it - song.samples.begin());
         // Instruments can name a BRR already present in a declared sample group.
+        // Names compare without case, and "../group/x" beside the #path folder is group/x.
         auto relative = [](string name) {
             std::replace(name.begin(), name.end(), '\\', '/');
-            return name;
+            name = std::filesystem::path(name).lexically_normal().generic_string();
+            while (name.rfind("../", 0) == 0) name.erase(0, 3);
+            return lowercase(name);
         };
-        auto name = relative(file);
-        auto canonical = lowercase(name);
+        auto beside = [&](const string &name) { return relative(song.path.empty() ? name : song.path + "/" + name); };
+        auto name = relative(file), path = beside(file);
         for (size_t i = 0; i < song.samples.size(); ++i)
-            if (lowercase(relative(song.samples[i])) == canonical) return group_count + i;
-        auto path = song.path.empty() ? name : relative(song.path) + "/" + name;
+            if (beside(song.samples[i]) == path) return group_count + i;
         int offset = 0;
         for (const auto &group : song.groups) {
             if (auto found = files.find(group); found != files.end()) {
@@ -365,9 +370,13 @@ struct Parser : Reader {
         auto inst = ch->instrument, drum = ch->drum;
         int id = subs.size();
         if (id >= 16384) error("too many loops");
+        subs.emplace_back(); // keeps the id: old gain commands in the body add subroutines of their own
         Stream body;
+        // Loops in #am4 and #amm songs share a transposition of their own.
+        if (!version) std::swap(ch->tune, loop_tune);
         sequence(body, true, triplet, remote, 1, ']');
-        subs.push_back(std::move(body));
+        if (!version) std::swap(ch->tune, loop_tune);
+        subs[id] = std::move(body);
         ch->instrument = inst;
         ch->drum = drum;
         if (key >= 0 && !labels.emplace(key, id).second) error("duplicate label");
