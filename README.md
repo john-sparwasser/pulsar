@@ -90,6 +90,17 @@ Run from the project folder or use `--project DIR` to set the root for manifests
 resources. Explicit input and output paths are relative to the working directory.
 All output files must be new. Each ROM build starts from the original base ROM.
 
+```sh
+pulsar --list configs/list.txt --rom roms/base.sfc --output result.sfc
+```
+
+Relative paths start in the directory where you run Pulsar.
+With `--list`, Pulsar looks for each song there first, then in the project's `music/` folder.
+Without `--list`, Pulsar reads `Addmusic_list.txt` and looks for songs only in `music/`.
+Use `--list` with `--check`, `--bench`, `-norom` or ROM insertion.
+Use `--rom` to supply stock samples for SPC export.
+See [custom lists](INTEGRATION.md#use-a-custom-song-list) for an example.
+
 | Command | Result |
 | --- | --- |
 | `pulsar --check` | Compile the songs in `Addmusic_list.txt` and report the slot and compilation counts. |
@@ -97,6 +108,7 @@ All output files must be new. Each ROM build starts from the original base ROM.
 | `pulsar --sfx effect.txt` | Print the effect bytes. |
 | `pulsar --spc music/song.txt demo.spc` | Export a single SPC with the project's samples. |
 | `pulsar -norom song.txt` | Read from `music/` and write to `SPCs/`. Omit the names to export all listed tracks. |
+| `pulsar --list list.txt --rom roms/base.sfc` | Write `base.pulsar.sfc` in the working directory. Use `--output FILE` to choose another path. |
 | `pulsar base.sfc result.sfc` | Insert global and local songs and sound effects into a copy of the base ROM. |
 | `pulsar --bench 20` | Time the first song build and 20 unchanged builds in one process. |
 
@@ -106,7 +118,7 @@ base ROM. Project overrides use `Addmusic_sample groups.txt`, `samples/`,
 `Addmusic_sound effects.txt`, `1DF9/` and `1DFC/`. For SPC export without a ROM, supply
 the sample groups and BRR files a song needs, including the implicit `#default` group.
 
-This version requires an explicit output ROM path. It does not support SA-1, patch removal,
+The positional form requires both ROM paths. Pulsar does not support SA-1, patch removal,
 `.bnk` import, arbitrary inline effect assembly, `Addmusic_options.txt` or the full
 AddmusicK flag set. The driver recognizes the pause and resume effect convention.
 Text effects support octave, transposition and mono or stereo volume.

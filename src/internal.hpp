@@ -104,6 +104,7 @@ Bytes read(const fs::path &path);
 Bytes read_sample(const fs::path &file);
 string text(const fs::path &path);
 fs::path resource(const fs::path &root, string name);
+fs::path track_path(const Project &project, const Track &track);
 struct Engine {
     Bytes bytes;
     int start;

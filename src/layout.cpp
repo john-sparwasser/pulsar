@@ -104,8 +104,7 @@ Image base_image(const Project &p, const Build &build) {
             img.globals_echo_free &= song.echo_disabled;
             try {
                 img.ram[table + 5] = global_directory(
-                    img, p, song,
-                    t.file.empty() ? fs::path{} : resource(p.root / "music", t.file).parent_path(), pages);
+                    img, p, song, t.file.empty() ? fs::path{} : track_path(p, t).parent_path(), pages);
             } catch (const std::exception &e) {
                 fail(t.file + ": " + e.what());
             }

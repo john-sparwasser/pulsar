@@ -15,10 +15,16 @@ constexpr auto usage = R"(Pulsar 0.1
   pulsar --sfx FILE                      Print effect bytes
   pulsar --spc SONG OUT.spc              Export one song
   pulsar -norom [SONG ...]               Export to SPCs/ from music/
-  pulsar --check                         Compile Addmusic_list.txt
+  pulsar --check                         Compile the song list
   pulsar --bench [RUNS]                  Time cold and cached compilation
   pulsar BASE.sfc OUTPUT.sfc             Insert into a copy of a LoROM
-Use --project DIR to select the project folder. Output paths must be new.
+  pulsar --rom BASE.sfc [--output OUT]   Default output: BASE.pulsar.sfc
+Options:
+  --list FILE     Use a custom song list instead of Addmusic_list.txt
+  --project DIR   Select the project folder (default: working directory)
+  --rom FILE      Base ROM for insertion or stock resources for --spc/-norom/--check/--bench
+Relative CLI paths and custom list entries start in the working directory.
+List entries also search the project's music/ folder. Output paths must be new.
 )";
 void write_new(const fs::path &path, const Bytes &data) {
 #ifdef _WIN32
@@ -82,76 +88,134 @@ void export_spcs(Project &p, const vector<string> &args) {
     auto build = Compiler().build(p);
     map<fs::path, Bytes> files;
     for (auto &track : p.tracks) {
-        auto name = resource("music", track.file).stem().string();
+        auto source = track_path(p, track);
+        auto name = source.stem().string();
         auto out = p.root / "SPCs" / (name + ".spc");
         if (files.contains(out) || fs::exists(out)) fail("duplicate output " + out.string());
-        files.emplace(
-            out, spc(p, build.at(track.id), name, resource(p.root / "music", track.file).parent_path()));
+        files.emplace(out, spc(p, build.at(track.id), name, source.parent_path()));
     }
     fs::create_directories(p.root / "SPCs");
     for (auto &[path, data] : files)
         write_new(path, data);
     report(build);
 }
-void run(fs::path root, const vector<string> &args) {
-    if (args.empty() || args[0] == "--help") {
+struct Options {
+    fs::path root, list, rom, output;
+    vector<string> args;
+};
+
+Options parse_options(int argc, char **argv) {
+    Options options;
+    for (int i = 1; i < argc; ++i) {
+        string arg = argv[i];
+        auto path = [&](fs::path &dest) {
+            if (!dest.empty()) fail("duplicate " + arg);
+            if (i + 1 == argc || !*argv[i + 1] || argv[i + 1][0] == '-') fail(arg + " requires a path");
+            dest = argv[++i];
+        };
+        if (arg == "--project")
+            path(options.root);
+        else if (arg == "--list")
+            path(options.list);
+        else if (arg == "--rom")
+            path(options.rom);
+        else if (arg == "--output")
+            path(options.output);
+        else if (arg != "-noblock")
+            options.args.push_back(arg);
+    }
+    if (options.root.empty()) options.root = ".";
+    return options;
+}
+
+// Positional insertion still requires an output. Only --rom opts into a generated name.
+void resolve_rom_paths(Options &options) {
+    auto next = options.args.begin();
+    const auto end = options.args.end();
+    if (options.rom.empty()) {
+        if (next == end) fail("specify --rom FILE or a command such as --check");
+        options.rom = *next++;
+        if (next == end && options.output.empty()) fail("missing output ROM path");
+    }
+    if (next != end && options.output.empty()) options.output = *next++;
+    if (next != end) fail("too many ROM paths");
+    if (options.output.empty()) {
+        options.output = options.rom.stem();
+        options.output += ".pulsar";
+        options.output += options.rom.has_extension() ? options.rom.extension() : fs::path(".sfc");
+    }
+}
+
+void run(Options options) {
+    const auto &args = options.args;
+    const auto n = args.size();
+    const string mode = n ? args.front() : "";
+    if (mode == "--help" || (!n && options.rom.empty() && options.list.empty() && options.output.empty())) {
         std::cout << usage;
         return;
     }
-    auto &mode = args[0];
-    size_t n = args.size();
-    if (mode == "--mml" && (n == 2 || n == 3)) {
-        auto song = compile(text(args[1]));
-        print_hex(song.link(n == 3 ? parse(args[2], 16, 65535, 0) : 0x238d));
-    } else if (mode == "--sfx" && n == 2)
-        print_hex(compile_effect(text(args[1])));
-    else if (mode == "--spc" && n == 3) {
-        auto p = load(root);
-        GroupSizes sizes;
-        for (auto &[key, group] : p.groups)
-            sizes[key] = group.size();
-        auto song = compile(text(args[1]), sizes, p.group_files);
-        const auto input = fs::absolute(args[1]);
-        write_new(args[2], spc(p, song, input.stem().string(), input.parent_path()));
-    } else if (mode == "-norom") {
-        auto p = load(root);
-        export_spcs(p, args);
-    } else if ((mode == "--check" && n == 1) || (mode == "--bench" && n <= 2)) {
-        auto p = load(root);
-        if (p.tracks.empty()) fail("empty or missing Addmusic_list.txt");
-        if (mode == "--check")
-            report(Compiler().build(p));
+    if (mode == "--mml" || mode == "--sfx") {
+        if (!options.list.empty() || !options.rom.empty() || !options.output.empty())
+            fail(mode + " does not use --list, --rom or --output");
+        if (mode == "--mml" && (n == 2 || n == 3))
+            print_hex(compile(text(args[1])).link(n == 3 ? parse(args[2], 16, 65535, 0) : 0x238d));
+        else if (mode == "--sfx" && n == 2)
+            print_hex(compile_effect(text(args[1])));
         else
-            bench(p, n == 2 ? parse(args[1], 10, 100000, 1) : 20);
-    } else if (n == 2 && !mode.starts_with("-")) {
-        auto rom = read(mode);
-        Bytes header;
+            fail(usage);
+        return;
+    }
+
+    const bool inserting = !mode.starts_with("-");
+    if (inserting) {
+        resolve_rom_paths(options);
+    } else {
+        if (!options.output.empty()) fail("--output is only for ROM insertion");
+        if (!options.list.empty() && (mode == "--spc" || (mode == "-norom" && n > 1)))
+            fail("--list cannot be combined with individual song names");
+        const bool valid = (mode == "--spc" && n == 3) || mode == "-norom" ||
+                           (mode == "--check" && n == 1) || (mode == "--bench" && n <= 2);
+        if (!valid) fail(usage);
+    }
+
+    Bytes rom, header;
+    if (!options.rom.empty()) {
+        rom = read(options.rom);
         if (rom.size() % 0x8000 == 512) {
             header.assign(rom.begin(), rom.begin() + 512);
             rom.erase(rom.begin(), rom.begin() + 512);
         }
-        auto p = load(root, rom);
-        auto build = Compiler().build(p);
-        auto result = insert(p, build, std::move(rom));
+        if (rom.empty()) fail("empty ROM: " + options.rom.string());
+    }
+    auto project = load(options.root, rom, options.list);
+    if (inserting) {
+        auto build = Compiler().build(project);
+        auto result = insert(project, build, std::move(rom));
         result.insert(result.begin(), header.begin(), header.end());
-        write_new(args[1], result);
+        write_new(options.output, result);
         report(build);
-    } else
-        fail(usage);
+        std::cout << "Wrote " << options.output.string() << "\n";
+    } else if (mode == "--spc") {
+        GroupSizes sizes;
+        for (auto &[key, group] : project.groups)
+            sizes[key] = group.size();
+        auto song = compile(text(args[1]), sizes, project.group_files);
+        const auto input = fs::absolute(args[1]);
+        write_new(args[2], spc(project, song, input.stem().string(), input.parent_path()));
+    } else if (mode == "-norom") {
+        export_spcs(project, args);
+    } else {
+        if (project.tracks.empty()) fail("empty or missing Addmusic_list.txt");
+        if (mode == "--check")
+            report(Compiler().build(project));
+        else
+            bench(project, n == 2 ? parse(args[1], 10, 100000, 1) : 20);
+    }
 }
 } // namespace
 int main(int argc, char **argv) {
     try {
-        fs::path root = ".";
-        vector<string> args;
-        for (int i = 1; i < argc; ++i) {
-            string arg = argv[i];
-            if (arg == "--project" && i + 1 < argc)
-                root = argv[++i];
-            else if (arg != "-noblock")
-                args.push_back(arg);
-        }
-        run(root, args);
+        run(parse_options(argc, argv));
     } catch (const std::exception &e) {
         std::cerr << "pulsar: " << e.what() << "\n";
         return 1;

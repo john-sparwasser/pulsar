@@ -74,9 +74,61 @@ with tempfile.TemporaryDirectory() as tmp:
     (root / "base.smc").write_bytes(b'h'*512 + rom)
     run("base.smc","out.smc")
     assert (root / "out.smc").read_bytes() == b'h'*512 + result
+    # The caller, list, project and ROM occupy four different directories.
+    for directory in ("configs", "inputs", "tracks", "results", "project/music"):
+        (root / directory).mkdir(parents=True)
+    manifest = root / "configs/custom list.txt"
+    manifest.write_text("Globals:\n01 tracks/global.txt\nLocals:\n0A tracks/level.txt\n0B standard.txt\n")
+    (root / "project/Addmusic_list.txt").write_text("invalid default manifest")
+    (root / "project/music/standard.txt").write_text("#amk 4\n#0 r4")
+    (root / "tracks/kit.brr").write_bytes(brr)
+    for name in ("global", "level"):
+        (root / f"tracks/{name}.txt").write_text('#amk 4\n#samples { "kit.brr" }\n#0 r4')
+    base_file = root / "inputs/clean game.smc"
+    base_file.write_bytes(b'h'*512 + rom)
+    named = ("--list", "configs/custom list.txt", "--rom", "inputs/clean game.smc", "--project", "project")
+    assert "3 slots, 2 distinct" in run(*named, "--check")
+    assert "unchanged" in run("--bench", "1", *named)
+    run(*named, "-norom")
+    assert brr[2:] in (root / "project/SPCs/level.spc").read_bytes()
+    assert (root / "project/SPCs/standard.spc").exists()
+    assert "clean game.pulsar.smc" in run(*named)
+    named_result = (root / "clean game.pulsar.smc").read_bytes()
+    assert named_result.startswith(b'h'*512) and brr[2:] in named_result[0x80200:]
+    run("--output", "results/out.smc", "--project", "project", "--rom", base_file, "--list", manifest)
+    assert (root / "results/out.smc").read_bytes() == named_result
+    run("--project", "project", "--list", manifest, base_file, "positional.smc")
+    assert (root / "positional.smc").read_bytes() == named_result
+    assert "output must be new" in run(*named, ok=False)
+    assert "output must be new" in run(*named, "--output", base_file, ok=False)
+    assert base_file.read_bytes() == b'h'*512 + rom
+    assert "missing.txt" in run("--list", "missing.txt", "--check", ok=False)
+    assert "missing.sfc" in run("--rom", "missing.sfc", ok=False)
+    assert "requires a path" in run("--list", "--rom", "base.sfc", ok=False)
+    assert "duplicate --rom" in run(*named, "--rom", "base.sfc", ok=False)
+    assert "too many ROM paths" in run(*named, "base.sfc", "extra.sfc", ok=False)
+    assert "only for ROM insertion" in run("--check", "--output", "extra.sfc", ok=False)
+    assert not (root / "extra.sfc").exists()
+    manifest.write_text("Locals:\n")
+    assert "empty song list" in run(*named, "--check", ok=False)
+    manifest.write_text("Locals:\n01 ../escape.txt\n")
+    assert "invalid resource" in run(*named, "--check", ok=False)
+
+    # Without --project, prefer the caller's direct paths over music/ and the list's folder.
+    (root / "global.txt").write_text("invalid song in working directory")
+    assert "3 slots" in run("--check")
+    manifest.write_text("Locals:\n01 global.txt\n")
+    assert "global.txt" in run("--check", "--list", manifest, ok=False)
+    (root / "global.txt").write_text("#amk 4\n#0 r4")
+    assert "1 slots" in run("--check", "--list", manifest)
+    run("--list", manifest, "--rom", "base.sfc")
+    assert (root / "base.pulsar.sfc").exists()
+
     groups = root / "Addmusic_sample groups.txt"
     definitions = groups.read_text()
     groups.unlink()
+    run("--rom", "inputs/clean game.smc", "--spc", "music/test.txt", "stock.spc")
+    assert brr[2:] in (root / "stock.spc").read_bytes()
     run("base.sfc", "stock.sfc")
     assert brr[2:] in (root / "stock.sfc").read_bytes()[0x80000:]
     groups.write_text(definitions)

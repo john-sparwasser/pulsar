@@ -88,6 +88,31 @@ Locals:
 - For ROM insertion, start each build with an original SMW LoROM with unmodified sound hooks. Pulsar reads stock samples and effects from it.
 - Use the ROM build to check the combined memory use of global and local songs. See [ROM limits](README.md#cli).
 
+### Use a custom song list
+
+Set your application's working directory to the folder that contains `tracks/`, `configs/` and `roms/`.
+Put these lines in `configs/list.txt`.
+
+```text
+Globals:
+01 tracks/title.txt
+Locals:
+0A tracks/level.txt
+```
+
+```sh
+./pulsar --list configs/list.txt --check
+./pulsar --list configs/list.txt --rom roms/base.sfc --output game.sfc
+```
+
+Pulsar reads `tracks/title.txt` and `tracks/level.txt` from the working directory.
+If a song is missing there, Pulsar checks the project's `music/` folder.
+Use `--project DIR` to select another folder for sample groups, samples and effects.
+The list, ROM and output arguments still use the working directory.
+
+Omit `--output` with `--rom roms/base.sfc` to create `base.pulsar.sfc` in the working directory.
+Pulsar preserves the base ROM and refuses to overwrite an existing file.
+
 ## C or C++
 
 Install CMake 3.25 or later and a C++ compiler. On Windows, use the x64 MSVC toolchain.

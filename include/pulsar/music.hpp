@@ -32,6 +32,7 @@ struct Track {
     int id;
     bool global;
     std::string file;
+    std::filesystem::path source_root; // Empty for the usual project music/ directory.
 };
 struct Project {
     std::filesystem::path root;
@@ -42,7 +43,8 @@ struct Project {
     std::map<int, Bytes> effects[2];
     GroupFiles group_files;
 };
-Project load(const std::filesystem::path &root, const Bytes &rom = {});
+Project load(const std::filesystem::path &root, const Bytes &rom = {},
+             const std::filesystem::path &list = {});
 using Compiled = std::shared_ptr<const Song>;
 struct Build {
     std::map<int, Compiled> songs;

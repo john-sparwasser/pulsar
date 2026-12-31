@@ -43,6 +43,10 @@ fs::path resource(const fs::path &root, string name) {
     return root / file;
 }
 
+fs::path track_path(const Project &project, const Track &track) {
+    return resource(track.source_root.empty() ? project.root / "music" : track.source_root, track.file);
+}
+
 namespace {
 void load_groups(Project &p) {
     auto file = p.root / "Addmusic_sample groups.txt";
@@ -82,9 +86,11 @@ void load_groups(Project &p) {
         skip();
     }
 }
-void load_list(Project &p, bool effects) {
-    auto file = p.root / (effects ? "Addmusic_sound effects.txt" : "Addmusic_list.txt");
-    if (!fs::exists(file)) return;
+void load_list(Project &p, bool effects, const fs::path &list = {}) {
+    auto file =
+        list.empty() ? p.root / (effects ? "Addmusic_sound effects.txt" : "Addmusic_list.txt") : list;
+    if (list.empty() && !fs::exists(file)) return;
+    const auto caller = list.empty() ? fs::path{} : fs::current_path();
     std::istringstream lines(text(file));
     int section = -1;
     std::set<int> seen;
@@ -114,7 +120,13 @@ void load_list(Project &p, bool effects) {
         r.skip();
         auto name = line.substr(r.pos);
         if (!effects) {
-            p.tracks.push_back({id, section == 0, name});
+            Track track{id, section == 0, name};
+            // Select once so compilation and BRR lookup always use the same directory.
+            if (!list.empty()) {
+                auto direct = resource(caller, name);
+                if (fs::exists(direct) || !fs::exists(track_path(p, track))) track.source_root = caller;
+            }
+            p.tracks.push_back(std::move(track));
             continue;
         }
         string path = (section ? "1DFC/" : "1DF9/") + name;
@@ -135,12 +147,13 @@ void load_list(Project &p, bool effects) {
     }
 }
 } // namespace
-Project load(const fs::path &root, const Bytes &rom) {
+Project load(const fs::path &root, const Bytes &rom, const fs::path &list) {
     Project p;
     p.root = root;
     if (!rom.empty()) load_stock(p, rom);
     load_groups(p);
-    load_list(p, false);
+    load_list(p, false, list);
+    if (!list.empty() && p.tracks.empty()) fail("empty song list: " + list.string());
     if (!rom.empty() && !fs::exists(root / "Addmusic_sample groups.txt"))
         p.resident = p.groups.at("default");
     if (!rom.empty()) load_list(p, true);
@@ -167,7 +180,7 @@ Build Compiler::build(const Project &project) {
     vector<Job> jobs;
     map<int, Compiled *> slots;
     for (auto &track : project.tracks) {
-        auto [it, added] = next.try_emplace(text(resource(project.root / "music", track.file)));
+        auto [it, added] = next.try_emplace(text(track_path(project, track)));
         if (added) {
             if (auto hit = cache.find(it->first); hit != cache.end())
                 it->second = hit->second;
