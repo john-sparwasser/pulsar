@@ -18,13 +18,22 @@ constexpr auto usage = R"(Pulsar 0.1
   pulsar --check                         Compile the song list
   pulsar --bench [RUNS]                  Time cold and cached compilation
   pulsar BASE.sfc OUTPUT.sfc             Insert into a copy of a LoROM
-  pulsar --rom BASE.sfc [--output OUT]   Default output: BASE.pulsar.sfc
+  pulsar [--list FILE] --rom BASE.sfc [--output OUT]
+
+Examples:
+  pulsar --list list.txt --rom base.sfc
+  pulsar --list config/list.txt --rom roms/base.sfc --output game.sfc
+
 Options:
-  --list FILE     Use a custom song list instead of Addmusic_list.txt
-  --project DIR   Select the project folder (default: working directory)
-  --rom FILE      Base ROM for insertion or stock resources for --spc/-norom/--check/--bench
-Relative CLI paths and custom list entries start in the working directory.
-List entries also search the project's music/ folder. Output paths must be new.
+  --list FILE     Select a song list for ROM insertion, --check, --bench or -norom
+  --rom FILE      Supply the base ROM for insertion or stock samples for export
+  --output FILE   Name the new ROM (default for base.sfc: base.pulsar.sfc)
+  --project DIR   Select the project folder for music/, samples and effects
+
+Relative CLI paths start in the directory where you run Pulsar.
+With --list, Pulsar checks that directory first, then the project's music/ folder.
+Without --list, Pulsar reads Addmusic_list.txt and uses only music/ for songs.
+Output files must be new. The default ROM output goes in the working directory.
 )";
 void write_new(const fs::path &path, const Bytes &data) {
 #ifdef _WIN32

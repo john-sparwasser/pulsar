@@ -86,29 +86,43 @@ Review diagnostics for private paths before sharing them.
 
 ## CLI
 
-Run from the project folder or use `--project DIR` to set the root for manifests and
-resources. Explicit input and output paths are relative to the working directory.
-All output files must be new. Each ROM build starts from the original base ROM.
+### Build a ROM with a custom song list
+
+Start each build with the original base ROM. Pulsar writes a copy and refuses to overwrite existing files.
+
+This command creates `base.pulsar.sfc` in the working directory.
 
 ```sh
-pulsar --list configs/list.txt --rom roms/base.sfc --output result.sfc
+pulsar --list list.txt --rom base.sfc
 ```
 
-Relative paths start in the directory where you run Pulsar.
-With `--list`, Pulsar looks for each song there first, then in the project's `music/` folder.
-Without `--list`, Pulsar reads `Addmusic_list.txt` and looks for songs only in `music/`.
-Use `--list` with `--check`, `--bench`, `-norom` or ROM insertion.
-Use `--rom` to supply stock samples for SPC export.
-See [custom lists](INTEGRATION.md#use-a-custom-song-list) for an example.
+This example reads the list and ROM from separate folders and writes `game.sfc`.
+
+```sh
+pulsar --list config/list.txt --rom roms/base.sfc --output game.sfc
+```
+
+Pulsar resolves relative paths for `--list`, `--rom` and `--output` from the directory where you run it.
+For example, if `config/list.txt` contains `0A tracks/level.txt`, Pulsar first checks `tracks/level.txt` in that directory.
+If the file is missing, Pulsar checks `music/tracks/level.txt` in the project.
+
+The project folder defaults to the working directory. Use `--project DIR` to select another folder for `music/`, samples and effects.
+Without `--list`, Pulsar reads the project's `Addmusic_list.txt` and looks for songs only in its `music/` folder.
+See the [custom list example](INTEGRATION.md#use-a-custom-song-list) for the file format.
+
+### Command reference
+
+Use `--list FILE` for ROM insertion, `--check`, `--bench` or `-norom` without individual song names.
+Use `--rom FILE` to supply stock samples for SPC export.
 
 | Command | Result |
 | --- | --- |
-| `pulsar --check` | Compile the songs in `Addmusic_list.txt` and report the slot and compilation counts. |
+| `pulsar --check [--list FILE]` | Compile the selected list and report the slot and compilation counts. |
 | `pulsar --mml song.txt 238D` | Print the song bytes at a hexadecimal ARAM address. The default is 238D. |
 | `pulsar --sfx effect.txt` | Print the effect bytes. |
 | `pulsar --spc music/song.txt demo.spc` | Export a single SPC with the project's samples. |
 | `pulsar -norom song.txt` | Read from `music/` and write to `SPCs/`. Omit the names to export all listed tracks. |
-| `pulsar --list list.txt --rom roms/base.sfc` | Write `base.pulsar.sfc` in the working directory. Use `--output FILE` to choose another path. |
+| `pulsar --list FILE --rom BASE [--output OUT]` | Insert the listed songs. By default, Pulsar adds `.pulsar` before the ROM extension and writes the copy in the working directory. |
 | `pulsar base.sfc result.sfc` | Insert global and local songs and sound effects into a copy of the base ROM. |
 | `pulsar --bench 20` | Time the first song build and 20 unchanged builds in one process. |
 
