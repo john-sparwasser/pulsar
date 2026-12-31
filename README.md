@@ -160,9 +160,9 @@ include direct remote GAIN (`$FC`), hotpatch presets 0–7 (`$FA $7F`), individu
 (`$FA $FE`), tremolo off (`$FD`) and pitch envelope off (`$FE`). The compiler accepts
 a trailing `#amk 4` and octave changes in `$DD` targets. Use parser version 4 for beta syntax.
 Pulsar does not implement user-defined hotpatch presets or reproduce every legacy driver quirk.
-Pulsar uses the channel transposition inside loops for `#amk 4`.
-For `#amk 2`, Pulsar first uses AddmusicK 1.0.5 loop tuning.
-If that produces an invalid pitch inside a loop, Pulsar retries with channel transposition.
+As in AddmusicK versions after 1.0.5, `h` is shared between a channel and its loops.
+The octave and default length continue from one channel to the next in the text.
+Pulsar uses these rules for every parser version.
 
 For individual samples, Pulsar checks the project sample folder and then the song folder.
 

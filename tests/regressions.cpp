@@ -42,6 +42,24 @@ int main() {
               compile(patched + "c4^4$DD $00 $30 $A6").bytes,
           "space before a tied bend changed its timing");
 
+    check(compile("#amk 4\n#0 c4 $DD $00 $0C d4 e4").bytes == compile("#amk 4\n#0 c4 $DD $00 $0C d e4").bytes,
+          "a length after a bend target must be ignored");
+    check(compile("#amk 4\n#0 c4 \xc2\xb4 d4").bytes == compile("#amk 4\n#0 c4 d4").bytes,
+          "a stray accent must be ignored");
+    check(compile("#amk 2\n#6 @21 c4 d4 [e4]2 @0 c4").bytes == compile("#amk 2\n#6 @21 c4 @21 d4 [@21 e4]2 @0 c4").bytes,
+          "channel 6 must repeat a drum until the next instrument");
+    check(compile("#amk 2\n#5 @21 c4 d4").bytes != compile("#amk 2\n#5 @21 c4 @21 d4").bytes,
+          "other channels must play a drum once");
+    check(compile("#amk 4\nl16\n#1 c d\n#0 e").bytes == compile("#amk 4\n#1 l16 c d\n#0 l16 e").bytes,
+          "a default length before the first channel must reach every channel");
+    check(compile("#amk 2\n#0 l4 o5 c >\n#1 d").bytes == compile("#amk 2\n#0 l4 o5 c >\n#1 l4 o6 d").bytes,
+          "octave and default length must continue in the next channel");
+    auto ends_with = [](const Bytes &all, const Bytes &tail) {
+        return all.size() >= tail.size() && std::equal(tail.rbegin(), tail.rend(), all.rbegin());
+    };
+    check(ends_with(compile("#amk 1\n#0 $FC $08 $B3 c4").bytes, {0xf4, 9, 0, 0xfa, 1, 0xb3, 0}),
+          "#amk 1 gain must become remote code");
+
     // Exactly 64 KiB fits only if every song that shares the image leaves echo off.
     Project p;
     p.groups["default"] = {};

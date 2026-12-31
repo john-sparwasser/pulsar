@@ -32,9 +32,9 @@ struct Channel {
     double default_ticks = 24;
     int octave = 4, velocity = 127, instrument = -1, drum = -1;
     std::optional<int> tune;
+    int old_gain = 0;
     bool started = false;
 };
-struct RetryLoopTuning {};
 struct Parser : Reader {
     const GroupSizes &sizes;
     const GroupFiles &files;
@@ -48,9 +48,8 @@ struct Parser : Reader {
     Channel *ch = &channels[0];
     vector<Stream> subs;
     map<int, int> labels;
-    std::optional<int> loop_tune;
-    bool shared_tuning = false, in_loop = false;
     int last = -1;
+    map<int, int> gain_code;
     Parser(string_view src, const GroupSizes &g, const GroupFiles &f) : Reader{src}, sizes(g), files(f) {}
     // The target can follow the music. Read it before interpreting version-specific syntax.
     void find_target() {
@@ -108,7 +107,12 @@ struct Parser : Reader {
     }
     void directive() {
         if (digit()) {
+            // Octave and default length continue from the previous channel in the text.
+            // AddmusicK 1.0.5 resets them, but songs made for later versions omit them.
+            auto &previous = *ch;
             ch = &channels[number(7)];
+            ch->octave = previous.octave;
+            ch->default_ticks = previous.default_ticks;
             ch->main.duration = 0;
             selected = true;
             return;
@@ -335,6 +339,8 @@ struct Parser : Reader {
             call(b, last);
             break;
         default:
+            // AddmusicK 1.0.5 rejects stray accents, but songs made for later versions have them.
+            if (version >= 4 && static_cast<unsigned char>(c) >= 0x80) break;
             auto start = pos - 1;
             if (static_cast<unsigned char>(c) >= 0xc0)
                 while ((static_cast<unsigned char>(peek()) & 0xc0) == 0x80)
@@ -356,18 +362,12 @@ struct Parser : Reader {
         command(b, {op, value});
     }
     void subroutine(int key, bool triplet, bool remote) {
-        // Older parsers keep a separate transposition for the loop channel.
-        bool separate = version < 4 && !shared_tuning;
         auto inst = ch->instrument, drum = ch->drum;
-        if (separate) std::swap(ch->tune, loop_tune);
-        in_loop = true;
         int id = subs.size();
         if (id >= 16384) error("too many loops");
         Stream body;
         sequence(body, true, triplet, remote, 1, ']');
         subs.push_back(std::move(body));
-        in_loop = false;
-        if (separate) std::swap(ch->tune, loop_tune);
         ch->instrument = inst;
         ch->drum = drum;
         if (key >= 0 && !labels.emplace(key, id).second) error("duplicate label");
@@ -464,10 +464,7 @@ struct Parser : Reader {
         int acc = take('+') ? 1 : take('-') ? -1 : 0;
         int n = 128 + 12 * (ch->octave - 1) + int(string_view("c d ef g a b").find(c)) + acc +
                 ch->tune.value_or(offset);
-        if (n < 128 || n > 197) {
-            if (version == 2 && in_loop && !shared_tuning && ch->tune != loop_tune) throw RetryLoopTuning{};
-            error("pitch out of range");
-        }
+        if (n < 128 || n > 197) error("pitch out of range");
         return n;
     }
     int dotted_ticks(int ticks) {
@@ -499,7 +496,8 @@ struct Parser : Reader {
         int code = c == 'r' ? 199 : c == '^' ? 198 : pitch(c);
         if (code < 198 && ch->drum >= 0) {
             code = 187 + ch->drum;
-            ch->drum = -1;
+            // In #amk songs, the last two channels repeat a drum until the next instrument.
+            if (version < 1 || ch < &channels[6]) ch->drum = -1;
         }
         double total = length(triplet), tail = 0;
         bool bend = false, joined = false;
@@ -555,7 +553,7 @@ struct Parser : Reader {
         if (op < 128 && version == 0) return;
         if (op < 0xda || op > 0xfe || op == 0xf7) error("unknown hex command");
         Bytes v{(uint8_t)op};
-        for (int i = 0, n = count[op - 0xda]; i < n; ++i) {
+        for (int i = 0, n = version == 1 && op == 0xfc ? 2 : count[op - 0xda]; i < n; ++i) {
             skip();
             if (op == 0xdd && i == 2 && peek() != '$') {
                 while (peek() == '<' || peek() == '>' || lower(peek()) == 'o') {
@@ -567,12 +565,17 @@ struct Parser : Reader {
                     skip();
                 }
                 v.push_back(pitch(lower(next())));
+                length(false); // AddmusicK reads a length here and ignores it.
             } else
                 v.push_back(byte());
             if (op == 0xfb && i == 0) {
                 if (v[1] > 0x81) error("unknown arpeggio mode");
                 n = v[1] < 128 ? v[1] + 2 : 3;
             }
+        }
+        if (version == 1 && (op == 0xfc || (op == 0xfa && v[1] == 5))) {
+            old_gain(b, op == 0xfa, v[1], v[2]);
+            return;
         }
         if (op == 0xfa && v[1] == 0xfe) {
             // Bit 7 continues the mask. Only bit 0 of the second byte is defined.
@@ -595,6 +598,26 @@ struct Parser : Reader {
             return;
         }
         command(b, std::move(v));
+    }
+    // #amk 1 has $FC ticks gain (before a note ends) and $FA $05 gain (at its release).
+    // Both become remote code, with the instrument's envelope restored at key-on.
+    void old_gain(Stream &b, bool release, int ticks, int gain) {
+        if (!release) ch->old_gain = ticks;
+        if (!gain && (release || !ch->old_gain)) {
+            ch->old_gain = 0;
+            emit(b.data, {0xfc, 0, 0, 0, 0});
+            return;
+        }
+        auto code = [&](int key, Bytes bytes) {
+            auto [it, fresh] = gain_code.emplace(key, int(subs.size()));
+            if (fresh) subs.emplace_back().data = std::move(bytes);
+            b.data.push_back(0xfc);
+            b.pointer(it->second);
+        };
+        code(-1, {0xf4, 9});
+        emit(b.data, {255, 0});
+        code(gain, {0xfa, 1, uint8_t(gain)});
+        emit(b.data, {ch->old_gain ? 2 : 3, ch->old_gain});
     }
     void command(Stream &b, Bytes v) {
         // Raw DSP writes can change the echo address or re-enable writes.
@@ -735,14 +758,6 @@ Song compile(string_view source, const GroupSizes &sizes) {
 }
 Song compile(string_view source, const GroupSizes &sizes, const GroupFiles &files) {
     auto input = preprocess(source);
-    try {
-        return Parser(input, sizes, files).run();
-    } catch (const RetryLoopTuning &) {
-        // Some #amk 2 sources target 1.0.9. Retry the whole song only if the
-        // 1.0.5 loop tuning produced an unplayable pitch. Never clamp notes.
-        Parser modern(input, sizes, files);
-        modern.shared_tuning = true;
-        return modern.run();
-    }
+    return Parser(input, sizes, files).run();
 }
 } // namespace pulsar
