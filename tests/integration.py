@@ -108,6 +108,27 @@ with tempfile.TemporaryDirectory() as tmp:
     path.write_text(patched + pad + "#0 $FA $04 $80 r4")
     run("--spc", path, "explicit-dry.spc")
 
+    # A cached compilation can be shared while each track has its own adjacent samples.
+    for name, tone in (("first", brr), ("second", brr[:-1] + b"\x00")):
+        kit = root / "music" / name / "kit"
+        kit.mkdir(parents=True)
+        (kit / "local.brr").write_bytes(tone)
+        song_file = kit.parent / (name + ".txt")
+        song_file.write_text(patched + '#path "kit"\n#samples { "local.brr" }\n#0 $FD $FE r4')
+        run("--spc", song_file, name + ".spc")
+    (root / "Addmusic_list.txt").write_text("Globals:\n01 first/first.txt\nLocals:\n02 second/second.txt\n")
+    assert "1 distinct" in run("--check")
+    run("-norom")
+    for name in ("first", "second"):
+        assert (root / f"{name}.spc").read_bytes() == (root / f"SPCs/{name}.spc").read_bytes()
+    assert brr[2:] in (root / "first.spc").read_bytes()
+    assert brr[2:] not in (root / "second.spc").read_bytes()
+    run("base.sfc", "relative.sfc")
+    groups.write_text(definitions + '\n#AMM { "EMPTY.brr"! }')
+    (root / "samples/EMPTY.brr").write_bytes(b"")
+    run("base.sfc", "placeholder.sfc")
+    groups.write_text(definitions)
+
     # Exercise the actual patched ROM, including Asar's allocation and bank limits.
     manifest = root / "Addmusic_list.txt"
     manifest.write_text("Globals:\n01 global.txt\nLocals:\n02 test.txt\n")

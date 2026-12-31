@@ -53,6 +53,7 @@ class Compiler {
   public:
     Build build(const Project &project);
 };
-Bytes spc(const Project &project, const Song &song, std::string title);
+Bytes spc(const Project &project, const Song &song, std::string title,
+          const std::filesystem::path &source_dir = {});
 Bytes insert(const Project &project, const Build &build, Bytes rom);
 } // namespace pulsar

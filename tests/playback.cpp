@@ -67,10 +67,11 @@ Bytes global_fixture(int count) {
     return file;
 }
 
-Bytes effect_fixture(bool pause) {
+Bytes effect_fixture(bool pause, bool priority = false) {
     auto project = probe_project();
     project.instruments = {96, 96, 0, 0, 0, 0, 0, 127, 3};
     auto &effect = project.effects[0][1];
+    if (priority) emit(effect, {0xe0, 0x20});
     if (pause) emit(effect, {0xfd, 1});
     append(effect, compile_effect("@0 c4"));
     auto file = spc(project, compile("#amk 2\n#0 r1"), "Effect");
@@ -106,10 +107,23 @@ bool playback_regressions() {
     };
     expect(peak(effect_fixture(false), 60, 240) > 100, "effect before music");
     expect(peak(effect_fixture(true), 60, 240) > 100, "pause effect");
+    expect(peak(effect_fixture(false, true), 60, 240) > 100, "priority header is not note data");
+    expect(peak(patched + "$FC$00$01$01$10 c2 r2") < 32, "timed direct GAIN");
+    expect(peak(patched + "$FC$00$01$FF$00 c2 r2") < 32, "key-on direct GAIN");
+    expect(peak(patched + "$FC$00$01$FF$00 (!!-1) c2 r2") > 100, "key-on reset");
+    expect(peak(patched + "$FC$00$01$01$00 c2 r2") > 100, "256 tick wait");
+    expect(peak(patched + "$E5$00$20$7F $FD $EB$00$08$0C $FE c2 r2") > 100, "off commands");
+    // The extra commands shift the start by a fraction of a cycle.
+    const auto plain = crossings("c2", 300, 500);
+    expect(crossings("$EB$00$08$0C c2", 300, 500) > plain * 1.9, "octave envelope");
+    expect(std::abs(crossings("$EB$00$08$0C $FE c2", 300, 500) - plain) <= 1, "pitch envelope off");
+    expect(peak(patched + "$FA$FE$84$00 c4 [^4]2 r2") > 100, "extended loop lookahead mask");
+    expect(peak(patched + "$FA$FE$02 c4 [^4]2 r2") < 32, "GAIN alone cannot enable loop lookahead");
+    expect(peak(patched + "c4 $FD $FE $FA$FE$84$00 ^4 r2") > 100, "tie follows variable commands");
     for (int count : {51, 52, 254})
         expect(peak(global_fixture(count), 60, 250) > 100, "global slot lookup");
     expect(crossings("c1 & d4 r2", 1500, 1700) > crossings("c1 d4 r2", 1500, 1700) + 12,
-          "bend after duration split");
+           "bend after duration split");
     expect(crossings("n1F $F1$02$20$01 c2 r2", 250, 350) > 300, "noise survives echo setup");
     expect(crossings("n1F $FA$04$80 c2", 250, 350) > 300, "noise survives echo disable");
     expect(peak(patched + "c4 $FA $01 $00 ^4 r2") < 32, "GAIN during tie");

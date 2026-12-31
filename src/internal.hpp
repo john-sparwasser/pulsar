@@ -112,7 +112,7 @@ struct Image {
     bool globals_echo_free = true;
     map<Bytes, int> samples;
     int add(const Bytes &data, int skip = 0);
-    void local(const Project &project, const Song &song);
+    void local(const Project &project, const Song &song, const fs::path &source_dir = {});
 };
 Image base_image(const Project &project, const Build &build);
 } // namespace pulsar

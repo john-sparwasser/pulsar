@@ -60,7 +60,13 @@ void load_groups(Project &p) {
         while (!r.take('}')) {
             auto path = r.quoted();
             if (group.size() >= 256) r.error("too many samples");
-            auto data = read(resource(p.root / "samples", path));
+            auto file = resource(p.root / "samples", path);
+            auto data = read(file);
+            // AMK uses an empty EMPTY.brr to reserve an index in a sample group.
+            if (data.empty() && lowercase(file.filename().string()) == "empty.brr") {
+                data.resize(11);
+                data[2] = 1; // one silent, non-looping end block after the loop offset
+            }
             group.push_back(data);
             skip();
             if (r.take('!')) p.resident.push_back(std::move(data));

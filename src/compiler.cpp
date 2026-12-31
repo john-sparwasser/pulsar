@@ -49,7 +49,38 @@ struct Parser : Reader {
     std::optional<int> loop_tune;
     int last = -1;
     Parser(string_view src, const GroupSizes &g) : Reader{src}, sizes(g) {}
+    // The target can follow the music. Read it before interpreting version-specific syntax.
+    void find_target() {
+        Reader r{s};
+        int braces = 0;
+        while (!r.end()) {
+            r.skip();
+            if (r.end()) break;
+            if (r.peek() == '"') {
+                r.quoted();
+                continue;
+            }
+            char token = r.next();
+            if (token == '{') ++braces;
+            if (token == '}' && braces) --braces;
+            if (braces || token != '#' || !std::isalpha((unsigned char)r.peek())) continue;
+            auto d = r.name();
+            if (d == "amm" || d == "am4") {
+                version = 0;
+                am4 = d == "am4";
+                return;
+            }
+            if (d == "amk") {
+                r.skip();
+                r.take('=');
+                r.skip();
+                version = r.number(4, 1);
+                if (version == 3) r.error("use #amk 4 for beta parser 3 syntax");
+            }
+        }
+    }
     Song run() {
+        find_target();
         skip();
         while (!end()) {
             if (take('#'))
@@ -83,11 +114,13 @@ struct Parser : Reader {
         skip();
         if (d == "amk") {
             take('=');
-            version = number(255, 1);
+            skip();
+            (void)number(4, 1);
         } else if (d == "am4" || d == "amm") {
-            version = 0;
-            am4 = d == "am4";
-        } else if (d == "louder")
+            return;
+        } else if (d == "nspcvtable")
+            emit(options, {0xfa, 6, 1});
+        else if (d == "louder")
             louder = true;
         else if (d == "path")
             song.path = quoted();
@@ -151,7 +184,7 @@ struct Parser : Reader {
         if (instruments.size() >= 226 * 6) error("too many instruments");
         if (take('@'))
             instruments.push_back(stock[number(29)]);
-        else if (take('n'))
+        else if (take('n') || take('N'))
             instruments.push_back(128 | number(31, 0, 16, 2));
         else
             instruments.push_back(sample());
@@ -203,7 +236,7 @@ struct Parser : Reader {
             b.velocity = -1;
             break;
         case 'n':
-            emit(b.data, {0xf8, two_hex(0, 31)});
+            emit(b.data, {0xf8, number(31, 0, 16, 2)});
             break;
         case 'p': {
             int rate = number();
@@ -337,18 +370,20 @@ struct Parser : Reader {
         if (remote) {
             require(',');
             skip();
-            int type = number(4, -1);
+            int type = number(8, -1);
+            if (type == 5 || type == 6) error("reserved remote event");
             skip();
             int arg = 0;
             if (take(',')) {
                 skip();
                 arg = peek() == '$' ? byte() : rounded(length(triplet));
                 skip();
-            }
-            if (arg > 255) error("remote argument exceeds one byte");
+            } else if (type == 1 || type == 2)
+                error("timed remote event requires a delay");
+            if (arg > 256) error("remote argument exceeds 256 ticks");
             require(')');
             b.data.push_back(0xfc);
-            if (type == 0)
+            if (type == 0 || type == 7 || type == 8)
                 emit(b.data, {0, 0});
             else if (labels.contains(65536 + key))
                 b.pointer(labels.at(65536 + key));
@@ -399,7 +434,8 @@ struct Parser : Reader {
     }
     int dotted_ticks(int ticks) {
         int total = ticks;
-        while (take('.')) total += (ticks /= 2);
+        while (take('.'))
+            total += (ticks /= 2);
         return total;
     }
     double length(bool triplet) {
@@ -475,22 +511,41 @@ struct Parser : Reader {
     }
 
     void raw(Stream &b) {
-        constexpr int count[] = {1, 1, 2, 3, 3, 0, 1, 2, 1, 2, 1, 3,  1, 1, 2, 3, 1, 3,
-                                 3, 2, 1, 3, 0, 3, 3, 2, 1, 8, 2, -1, 1, 2, 2, 2, 4};
+        constexpr int count[] = {1, 1, 2, 3, 3, 0, 1, 2, 1, 2, 1,  3, 1, 1, 2, 3, 1, 3, 3,
+                                 2, 1, 3, 0, 3, 3, 2, 1, 8, 2, -1, 1, 2, 2, 2, 4, 0, 0};
         int op = hex();
         if (op < 128 && version == 0) return;
-        if (op < 0xda || op > 0xfc || op == 0xf7) error("unknown hex command");
+        if (op < 0xda || op > 0xfe || op == 0xf7) error("unknown hex command");
         Bytes v{(uint8_t)op};
         for (int i = 0, n = count[op - 0xda]; i < n; ++i) {
             skip();
             if (op == 0xdd && i == 2 && peek() != '$') {
-                while (peek() == '<' || peek() == '>')
-                    shift(next());
+                while (peek() == '<' || peek() == '>' || lower(peek()) == 'o') {
+                    char c = next();
+                    if (lower(c) == 'o')
+                        ch->octave = number(6, 1);
+                    else
+                        shift(c);
+                    skip();
+                }
                 v.push_back(pitch(lower(next())));
             } else
                 v.push_back(byte());
-            if (op == 0xfb && i == 0) n = v[1] < 128 ? v[1] + 2 : 3;
+            if (op == 0xfb && i == 0) {
+                if (v[1] > 0x81) error("unknown arpeggio mode");
+                n = v[1] < 128 ? v[1] + 2 : 3;
+            }
         }
+        if (op == 0xfa && v[1] == 0xfe) {
+            // Bit 7 continues the mask. Only bit 0 of the second byte is defined.
+            if (v.back() & 0x80) {
+                int extension = byte();
+                if (extension > 1) error("unknown hotpatch extension");
+                v.push_back(extension);
+            }
+        }
+        if (op == 0xfc && (v[3] == 5 || v[3] == 6 || (v[3] > 8 && v[3] != 255)))
+            error("unknown remote event");
         if (am4 && op == 0xed && v[1] >= 128) {
             int last_byte = byte();
             if (v[1] == 0x81)
@@ -527,7 +582,7 @@ struct Parser : Reader {
             if (v[1] == 0x7d) song.echo = std::max(song.echo, v[2] & 15);
             break;
         case 0xfa:
-            if (v[1] == 0x7f && v[2] <= 1) break;
+            if (v[1] == 0xfe || (v[1] == 0x7f && v[2] <= 7)) break;
             if (v[1] == 4 && v[2] == 0x80) break;
             if (v[1] == 5 || v[1] > 6) error("unknown $FA command");
             if (v[1] != 4) break;
@@ -578,7 +633,11 @@ struct Parser : Reader {
             intro |= c.main.intro >= 0;
         }
         if (first < 0) error("no playable channel");
-        song.echo_disabled = hotpatch && !uses_echo;
+        // A manual preset/mask must be the first command to protect the last ARAM page.
+        const auto &start = channels[first].main.data;
+        bool dry_start = start.size() >= 3 && start[0] == 0xfa &&
+                         ((start[1] == 0x7f && start[2] == 1) || (start[1] == 0xfe && (start[2] & 0x20)));
+        song.echo_disabled = (hotpatch || dry_start) && !uses_echo;
         auto &out = song.bytes;
         song.instruments = 4 + 2 * intro + 2 * loop;
         out.resize(song.instruments);
@@ -610,7 +669,7 @@ struct Parser : Reader {
                     emit(out, {0xfa, 6, 1});
                 } else {
                     if (version >= 2) emit(out, {0xf4, 8});
-                    emit(out, {0xfa, 4, 0});
+                    emit(out, {0xfa, 4, song.echo_disabled ? 0x80 : 0});
                 }
                 if (louder) emit(out, {0xf4, 8});
             }

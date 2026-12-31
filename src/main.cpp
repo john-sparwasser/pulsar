@@ -85,7 +85,8 @@ void export_spcs(Project &p, const vector<string> &args) {
         auto name = resource("music", track.file).stem().string();
         auto out = p.root / "SPCs" / (name + ".spc");
         if (files.contains(out) || fs::exists(out)) fail("duplicate output " + out.string());
-        files.emplace(out, spc(p, build.at(track.id), name));
+        files.emplace(
+            out, spc(p, build.at(track.id), name, resource(p.root / "music", track.file).parent_path()));
     }
     fs::create_directories(p.root / "SPCs");
     for (auto &[path, data] : files)
@@ -110,7 +111,8 @@ void run(fs::path root, const vector<string> &args) {
         for (auto &[key, group] : p.groups)
             sizes[key] = group.size();
         auto song = compile(text(args[1]), sizes);
-        write_new(args[2], spc(p, song, fs::path(args[1]).stem().string()));
+        const auto input = fs::absolute(args[1]);
+        write_new(args[2], spc(p, song, input.stem().string(), input.parent_path()));
     } else if (mode == "-norom") {
         auto p = load(root);
         export_spcs(p, args);

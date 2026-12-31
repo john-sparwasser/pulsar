@@ -38,7 +38,7 @@ void effects(Image &img, const Project &p) {
         }
     }
 }
-void visit_samples(const Project &p, const Song &song, auto place) {
+void visit_samples(const Project &p, const Song &song, const fs::path &source_dir, auto place) {
     for (auto &key : song.groups)
         if (!p.groups.contains(key))
             fail("missing sample group #" + key + " (supply a group file or base ROM)");
@@ -52,15 +52,22 @@ void visit_samples(const Project &p, const Song &song, auto place) {
             auto alt = resource(resource(root, song.path), name);
             if (fs::exists(alt)) path = alt;
         }
+        // Resolve each track separately. Equal MML in two directories can use different BRRs.
+        if (!fs::exists(path) && !source_dir.empty()) {
+            auto folder = song.path.empty() ? source_dir : resource(source_dir, song.path);
+            auto alt = resource(folder, name);
+            path = fs::exists(alt) ? alt : resource(source_dir, name);
+        }
         place(read(path));
     }
 }
 
 // A global song can start over any local image. Keep its samples and a page-aligned
 // directory resident, sharing the page between songs with identical mappings.
-int global_directory(Image &img, const Project &p, const Song &song, map<Bytes, int> &pages) {
+int global_directory(Image &img, const Project &p, const Song &song, const fs::path &source_dir,
+                     map<Bytes, int> &pages) {
     Bytes directory;
-    visit_samples(p, song, [&](const Bytes &data) {
+    visit_samples(p, song, source_dir, [&](const Bytes &data) {
         if (directory.size() >= 1024) fail("sample directory exceeds 256 entries");
         int start = sample(img, data);
         int loop = start + word(data, 0);
@@ -93,7 +100,9 @@ Image base_image(const Project &p, const Build &build) {
             img.echo = std::max(img.echo, song.echo);
             img.globals_echo_free &= song.echo_disabled;
             try {
-                img.ram[table + 5] = global_directory(img, p, song, pages);
+                img.ram[table + 5] = global_directory(
+                    img, p, song,
+                    t.file.empty() ? fs::path{} : resource(p.root / "music", t.file).parent_path(), pages);
             } catch (const std::exception &e) {
                 fail(t.file + ": " + e.what());
             }
@@ -106,7 +115,7 @@ Image base_image(const Project &p, const Build &build) {
     img.end = img.dir;
     return img;
 }
-void Image::local(const Project &p, const Song &song) {
+void Image::local(const Project &p, const Song &song, const fs::path &source_dir) {
     size_t count = song.samples.size();
     for (auto &key : song.groups) {
         if (!p.groups.contains(key))
@@ -126,7 +135,7 @@ void Image::local(const Project &p, const Song &song) {
         put(ram, entry + 2, start + word(data, 0));
         entry += 4;
     };
-    visit_samples(p, song, place);
+    visit_samples(p, song, source_dir, place);
     echo = std::max(echo, song.echo);
     // Global songs share this image and can start without another upload.
     int limit = echo ? 65536 - 2048 * echo : 0xff00;
@@ -134,13 +143,13 @@ void Image::local(const Project &p, const Song &song) {
     if (end > limit) fail("song and samples overlap the echo buffer");
 }
 
-Bytes spc(const Project &p, const Song &song, string title) {
+Bytes spc(const Project &p, const Song &song, string title, const fs::path &source_dir) {
     Project single;
     single.instruments = p.instruments;
     single.effects[0] = p.effects[0];
     single.effects[1] = p.effects[1];
     auto img = base_image(single, {});
-    img.local(p, song);
+    img.local(p, song, source_dir);
     img.ram[0xf6] = 1;
     Bytes file(0x10200);
     auto field = [&](int at, size_t size, const string &s) {

@@ -143,7 +143,7 @@ Bytes insert(const Project &p, const Build &build, Bytes rom) {
         }
         auto local = base;
         try {
-            local.local(p, build.at(t.id));
+            local.local(p, build.at(t.id), resource(p.root / "music", t.file).parent_path());
         } catch (const std::exception &e) {
             fail(t.file + ": " + e.what());
         }

@@ -25,15 +25,35 @@ int main() {
         }
     }
     std::cout << std::size(cases) - errors << "/" << std::size(cases) << " vectors passed\n";
-    for (auto invalid : {"#amk 2\n#option amk109hotpatch\n#0 r4",
+    for (auto invalid : {"#amk 3\n#0 r4",
+                         "#amk 5\n#0 r4",
+                         "#amk 4\n#0 $FA$FE$80 r4",
+                         "#amk 4\n#0 $FA$FE$80$02 r4",
+                         "#amk 4\n#0 $FB$82$04$02 r4",
+                         "#amk 4\n#0 (!1,5) r4",
+                         "#amk 4\n#0 (!1,1) r4",
+                         "#amk 4\n#0 $FC$01$01$06$00 r4",
+                         "#amk 2\n#option amk109hotpatch\n#0 r4",
                          "#amk 4\n#0 r4\n#option amk109hotpatch",
                          "#amk 4\n#option amk109hotpatchX\n#0 r4",
-                         "#amk 4\n#0 $FA $7F $FF r4", "#amk 4\n#0 t5,0 r4",
-                         "#0 r4", "#amk 2\n#0 o0 r4", "#amk 2\n#0 [r4]0", "#amk 2\n#0 q3 r4",
-                         "#amk 2\n#0 r=-5", "#amk 2\n#0 $F1 $10 $00 $00 r4", "#amk 2\n#0 (2)3 r4",
-                         "#amk 2\n#0 [r4 [r8]2]2", "#amk 2\n#0 $FF r4", "#amk 2\n#0 t0 r4",
-                         "#amk 2\n#0 @30 r4", "#amk 2\n#0 *2 r4", "#amk 2\n#0 \"X=X\" X",
-                         "#amk 2\n#0 q00 r4", "#amk 2\n#0 $DE $12 r4", "#amk 2\n#if X == 1\n#0 r4"}) {
+                         "#amk 4\n#0 $FA $7F $FF r4",
+                         "#amk 4\n#0 t5,0 r4",
+                         "#0 r4",
+                         "#amk 2\n#0 o0 r4",
+                         "#amk 2\n#0 [r4]0",
+                         "#amk 2\n#0 q3 r4",
+                         "#amk 2\n#0 r=-5",
+                         "#amk 2\n#0 $F1 $10 $00 $00 r4",
+                         "#amk 2\n#0 (2)3 r4",
+                         "#amk 2\n#0 [r4 [r8]2]2",
+                         "#amk 2\n#0 $FF r4",
+                         "#amk 2\n#0 t0 r4",
+                         "#amk 2\n#0 @30 r4",
+                         "#amk 2\n#0 *2 r4",
+                         "#amk 2\n#0 \"X=X\" X",
+                         "#amk 2\n#0 q00 r4",
+                         "#amk 2\n#0 $DE $12 r4",
+                         "#amk 2\n#if X == 1\n#0 r4"}) {
         try {
             compile(invalid);
             std::cerr << "accepted " << invalid << "\n";
@@ -49,8 +69,7 @@ int main() {
     auto wet = compile(patched + "#3 $F1 $02 $20 $01 c8");
     auto has_setup = [](const Song &song, int reserve) {
         const Bytes setup{0xfa, 4, uint8_t(reserve), 0xfa, 6, 1, 0xfa, 0x7f, 1};
-        return song.bytes.at(6) == 0 && song.bytes.at(12) == 22 &&
-               song.bytes.size() >= 22 + setup.size() &&
+        return song.bytes.at(6) == 0 && song.bytes.at(12) == 22 && song.bytes.size() >= 22 + setup.size() &&
                std::equal(setup.begin(), setup.end(), song.bytes.begin() + 22);
     };
     if (!dry.echo_disabled || !has_setup(dry, 0x80) || wet.echo_disabled || wet.echo != 2 ||
@@ -72,6 +91,17 @@ int main() {
     equivalent("#tempoimmunity\n#0 r4", "#option tempoimmunity\n#0 r4");
     equivalent("#halvetempo\n#halvetempo\n#0 r4", "#option dividetempo 4\n#0 r4");
     equivalent("#0 $FA$7F$01 r4", "#0 $FA $7F $01 r4");
+    equivalent("#0 (!12,7) (!12,8) r4", "#0 (!!1) (!!-1) r4");
+    equivalent("#0 n5 r4", "#0 $F8$05 r4");
+    equivalent("#0 c4 $DD $00 $04 o5 C r4", "#0 c4 $DD $00 $04 $B0 r4");
+    equivalent("#0 $FD$FE r4", "#0 $FD $FE r4");
+    if (compile("#0 L=12. R\n#amk = 4").bytes != compile("#amk 4\n#0 r=18").bytes) ++errors;
+    if (compile("#amk 4\n#samples { #AMM }\n#0 R4").groups != std::vector<std::string>{"amm"}) ++errors;
+    for (auto preset : {"$FA$7F$01", "$FA$FE$20", "$FA$FE$A0$01"}) {
+        auto prefix = std::string("#amk 4\n#3 ") + preset;
+        if (!compile(prefix + " r4").echo_disabled || compile(prefix + " $F1$00$00$00 r4").echo_disabled)
+            ++errors;
+    }
     auto loop = compile("#amk 2\n#0 [r4]2");
     if (loop.link(0x1000) == loop.link(0x2000)) ++errors;
     try {
