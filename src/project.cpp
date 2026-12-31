@@ -18,6 +18,15 @@ template <class Buffer> static Buffer read_file(const fs::path &path) {
 Bytes read(const fs::path &path) {
     return read_file<Bytes>(path);
 }
+Bytes read_sample(const fs::path &file) {
+    auto data = read(file);
+    // AMK uses an empty EMPTY.brr to reserve an index in a sample group.
+    if (data.empty() && lowercase(file.filename().string()) == "empty.brr") {
+        data.resize(11);
+        data[2] = 1; // one silent, non-looping end block after the loop offset
+    }
+    return data;
+}
 string text(const fs::path &path) {
     auto s = read_file<string>(path);
     if (s.starts_with("\xef\xbb\xbf")) s.erase(0, 3);
@@ -51,22 +60,20 @@ void load_groups(Project &p) {
     skip();
     while (!r.end()) {
         r.require('#');
-        auto name = r.name();
+        auto name = r.name(true);
         skip();
         r.require('{');
         skip();
         auto &group = p.groups[name];
         group.clear();
+        auto &files = p.group_files[name];
+        files.clear();
         while (!r.take('}')) {
             auto path = r.quoted();
             if (group.size() >= 256) r.error("too many samples");
             auto file = resource(p.root / "samples", path);
-            auto data = read(file);
-            // AMK uses an empty EMPTY.brr to reserve an index in a sample group.
-            if (data.empty() && lowercase(file.filename().string()) == "empty.brr") {
-                data.resize(11);
-                data[2] = 1; // one silent, non-looping end block after the loop offset
-            }
+            auto data = read_sample(file);
+            files.push_back(path);
             group.push_back(data);
             skip();
             if (r.take('!')) p.resident.push_back(std::move(data));
@@ -144,9 +151,10 @@ Build Compiler::build(const Project &project) {
     GroupSizes current;
     for (auto &[name, group] : project.groups)
         current[name] = group.size();
-    if (current != sizes) {
+    if (current != sizes || files != project.group_files) {
         cache.clear();
         sizes = std::move(current);
+        files = project.group_files;
     }
     // Deduplicate before starting workers. Only the main thread mutates the cache.
     map<string, Compiled> next;
@@ -173,7 +181,7 @@ Build Compiler::build(const Project &project) {
         for (size_t i; (i = index++) < jobs.size();) {
             auto &job = jobs[i];
             try {
-                *job.output = std::make_shared<Song>(compile(*job.source, sizes));
+                *job.output = std::make_shared<Song>(compile(*job.source, sizes, files));
             } catch (...) {
                 job.error = std::current_exception();
             }

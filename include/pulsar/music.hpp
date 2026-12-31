@@ -9,6 +9,7 @@
 
 namespace pulsar {
 using Bytes = std::vector<uint8_t>;
+using GroupFiles = std::map<std::string, std::vector<std::string>>;
 using GroupSizes = std::map<std::string, int>;
 
 // Addresses are offsets until linked. The same song can move when the resident set changes.
@@ -24,6 +25,7 @@ struct Song {
 };
 Song compile(std::string_view source,
              const GroupSizes &sizes = {{"default", 20}, {"optimized", 20}, {"amm", 12}});
+Song compile(std::string_view source, const GroupSizes &sizes, const GroupFiles &files);
 Bytes compile_effect(std::string_view source, bool no_end = false);
 
 struct Track {
@@ -38,6 +40,7 @@ struct Project {
     std::vector<Bytes> resident;
     Bytes instruments;
     std::map<int, Bytes> effects[2];
+    GroupFiles group_files;
 };
 Project load(const std::filesystem::path &root, const Bytes &rom = {});
 using Compiled = std::shared_ptr<const Song>;
@@ -48,6 +51,7 @@ struct Build {
 };
 class Compiler {
     GroupSizes sizes;
+    GroupFiles files;
     std::map<std::string, Compiled> cache;
 
   public:

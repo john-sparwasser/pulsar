@@ -69,6 +69,17 @@ python3 tools/check_library.py build/pulsar /path/to/project
 The checker exports each `.txt` and `.mml` file under `music/` to a temporary SPC.
 Use `--songs /path/to/folder` to test a different folder with the same project samples.
 Keep each song's BRR files and subfolders together. Exclude unrelated text files.
+To test downloaded packs directly, select a folder of ZIP files.
+
+```sh
+python3 tools/check_library.py build/pulsar /path/to/project --zips "$HOME/Downloads"
+```
+
+The checker scans ZIPs in that folder only. It uses temporary files for each pack.
+It checks every `.mml` file and each `.txt` file with an Addmusic target directive.
+It skips archives without song sources. It uses your project for stock sample groups.
+It also reads sample group definitions from the pack. The ZIPs and project stay unchanged.
+
 The checker reports failures and returns a nonzero exit code if any export fails.
 It checks export only. Listen to the SPC separately to check playback.
 Review diagnostics for private paths before sharing them.
@@ -123,6 +134,10 @@ include direct remote GAIN (`$FC`), hotpatch presets 0–7 (`$FA $7F`), individu
 (`$FA $FE`), tremolo off (`$FD`) and pitch envelope off (`$FE`). The compiler accepts
 a trailing `#amk 4` and octave changes in `$DD` targets. Use parser version 4 for beta syntax.
 Pulsar does not implement user-defined hotpatch presets or reproduce every legacy driver quirk.
+Pulsar uses the channel transposition inside loops for `#amk 4`.
+For `#amk 2`, Pulsar first uses AddmusicK 1.0.5 loop tuning.
+If that produces an invalid pitch inside a loop, Pulsar retries with channel transposition.
+
 For individual samples, Pulsar checks the project sample folder and then the song folder.
 
 ## Library and performance
@@ -130,7 +145,7 @@ For individual samples, Pulsar checks the project sample folder and then the son
 [The C++ API](include/pulsar/music.hpp) compiles songs to relocatable data. Keep a
 `pulsar::Compiler` alive across builds to reuse compiled songs. It reads source files on
 each call, compiles distinct changed inputs in parallel and invalidates the cache when
-sample group sizes change. CLI processes do not share a cache. Quasar assembles the
+sample group sizes or filenames change. CLI processes do not share a cache. Quasar assembles the
 SPC700 driver once per process and applies the SNES patch in memory.
 
 Run `build/cache_test` to time 128 synthetic inputs, an unchanged rebuild, a single edit

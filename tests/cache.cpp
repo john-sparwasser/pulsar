@@ -48,4 +48,8 @@ int main() {
     if (first == measure("edit", 1)) return 1;
     project.groups["default"].resize(2);
     measure("group size changed", 128);
+    project.group_files["default"] = {"a.brr", "b.brr"};
+    measure("group filenames added", 128);
+    project.group_files["default"] = {"b.brr", "a.brr"};
+    measure("group order changed", 128);
 }

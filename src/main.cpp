@@ -110,7 +110,7 @@ void run(fs::path root, const vector<string> &args) {
         GroupSizes sizes;
         for (auto &[key, group] : p.groups)
             sizes[key] = group.size();
-        auto song = compile(text(args[1]), sizes);
+        auto song = compile(text(args[1]), sizes, p.group_files);
         const auto input = fs::absolute(args[1]);
         write_new(args[2], spc(p, song, input.stem().string(), input.parent_path()));
     } else if (mode == "-norom") {

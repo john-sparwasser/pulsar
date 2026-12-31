@@ -47,18 +47,21 @@ void visit_samples(const Project &p, const Song &song, const fs::path &source_di
             place(data);
     for (auto &name : song.samples) {
         auto root = p.root / "samples";
-        auto path = resource(root, name);
-        if (!song.path.empty()) {
-            auto alt = resource(resource(root, song.path), name);
-            if (fs::exists(alt)) path = alt;
-        }
+        auto relative = name;
+        std::replace(relative.begin(), relative.end(), '\\', '/');
+        // A song can refer to a sibling of #path. Normalize before joining the
+        // project root, then apply the same containment checks as other resources.
+        auto local = song.path.empty() ? fs::path{} : resource({}, song.path);
+        auto nested = (local / relative).lexically_normal().generic_string();
+        auto path = resource(root, nested);
+        bool sibling = relative.starts_with("../") || relative.find("/../") != string::npos;
+        if (!fs::exists(path) && !sibling) path = resource(root, name);
         // Resolve each track separately. Equal MML in two directories can use different BRRs.
         if (!fs::exists(path) && !source_dir.empty()) {
-            auto folder = song.path.empty() ? source_dir : resource(source_dir, song.path);
-            auto alt = resource(folder, name);
-            path = fs::exists(alt) ? alt : resource(source_dir, name);
+            path = resource(source_dir, nested);
+            if (!fs::exists(path) && !sibling) path = resource(source_dir, name);
         }
-        place(read(path));
+        place(read_sample(path));
     }
 }
 

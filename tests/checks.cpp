@@ -92,6 +92,20 @@ int main() {
     equivalent("#halvetempo\n#halvetempo\n#0 r4", "#option dividetempo 4\n#0 r4");
     equivalent("#0 $FA$7F$01 r4", "#0 $FA $7F $01 r4");
     equivalent("#0 (!12,7) (!12,8) r4", "#0 (!!1) (!!-1) r4");
+    equivalent(R"("channel 1    = #0" "delay = 04" channel 1 $F1 $delay $20 $01 r4)",
+               "#0 $F1 $04 $20 $01 r4");
+    equivalent(R"("dyn = \"VOL=40\"" dyn #0 vVOL r4)", "#0 v40 r4");
+    equivalent("#define %X 2\n#if %X == 2\n#0 r4\n#endif", "#0 r4");
+    equivalent("#0 y10,1,2 r4", "#0 $DB $8A r4");
+    equivalent("#0 h-12 o6 > c4", "#0 o6 c4");
+    if (compile("\"k = r4\" #0 k\n#amk 4").bytes != compile("#amk 4\n#0 r4").bytes) ++errors;
+    equivalent("#0 h5 [c8]2", "#0 [h5 c8]2");
+    // A legacy loop would carry -24 into the second block, outside the playable range.
+    if (compile("#amk 2\n#0 [h-24 o4 c8]2 h-12 [o2 g8]2").bytes !=
+        compile("#amk 2\n#0 [h-24 o4 c8]2 h-12 [h-12 o2 g8]2").bytes)
+        ++errors;
+    equivalent(R"(#samples { "pad.brr" } #instruments { "Pad.brr" $FF $E0 $00 $03 $00 } #0 r4)",
+               R"(#samples { "pad.brr" } #instruments { "pad.brr" $FF $E0 $00 $03 $00 } #0 r4)");
     equivalent("#0 n5 r4", "#0 $F8$05 r4");
     equivalent("#0 c4 $DD $00 $04 o5 C r4", "#0 c4 $DD $00 $04 $B0 r4");
     equivalent("#0 $FD$FE r4", "#0 $FD $FE r4");

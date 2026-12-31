@@ -3,9 +3,13 @@
 #include <regex>
 namespace pulsar {
 namespace {
+string define_name(Reader &r) {
+    bool percent = r.take('%');
+    return (percent ? "%" : "") + r.name();
+}
 bool condition(Reader &r, const map<string, int> &defines, string kind) {
     r.skip();
-    auto key = r.name();
+    auto key = define_name(r);
     if (kind == "ifdef") return defines.contains(key);
     if (kind == "ifndef") return !defines.contains(key);
     int a = defines.contains(key) ? defines.at(key) : 0;
@@ -43,11 +47,17 @@ struct Replacements {
         while (!r.end()) {
             if (r.peek() == '"') {
                 auto start = r.pos;
-                auto q = r.quoted();
+                auto q = r.quoted(true);
                 auto i = q.find('=');
-                if (i != string::npos && i && depth == 0) {
-                    if (values.size() >= 512) fail("too many replacements");
-                    values[q.substr(0, i)] = q.substr(i + 1);
+                if (i != string::npos && i) {
+                    // Spaces around the equals sign align definitions, even in a hex operand.
+                    auto key = q.substr(0, i);
+                    key.resize(key.find_last_not_of(" \t") + 1);
+                    if (key.empty()) r.error("empty replacement name");
+                    auto value = q.substr(i + 1);
+                    value.erase(0, value.find_first_not_of(" \t"));
+                    if (values.size() >= 512 && !values.contains(key)) fail("too many replacements");
+                    values[key] = std::move(value);
                     output += ' ';
                 } else
                     output += text.substr(start, r.pos - start);
@@ -62,7 +72,9 @@ struct Replacements {
                 }
             }
             if (value) {
-                expand(*value, depth + 1);
+                // Nested definitions can replace the current value during expansion.
+                const string replacement = *value;
+                expand(replacement, depth + 1);
                 r.pos += longest;
             } else
                 output += r.next();
@@ -93,10 +105,19 @@ string preprocess(string_view src) {
         }
         auto start = r.pos;
         if (r.peek() == '"')
-            r.quoted();
+            r.quoted(true);
         else if (r.take('#')) {
             if (!r.digit() && std::isalpha((unsigned char)r.peek())) {
                 auto key = r.name();
+                // A one-letter macro must not rewrite a trailing parser directive.
+                if (key == "amk" || key == "am4" || key == "amm") {
+                    if (active.back()) {
+                        repl.expand(line);
+                        line.clear();
+                        repl.output += src.substr(start, r.pos - start);
+                    }
+                    continue;
+                }
                 if (key == "if" || key == "ifdef" || key == "ifndef") {
                     bool test = condition(r, defines, key);
                     active.push_back(active.back() && test);
@@ -118,7 +139,7 @@ string preprocess(string_view src) {
                     if (active.back()) {
                         if (key == "error") r.error(string(args.s));
                         args.skip();
-                        auto name = args.name();
+                        auto name = define_name(args);
                         args.skip();
                         if (key == "undef")
                             defines.erase(name);
@@ -199,8 +220,7 @@ Bytes compile_effect(string_view source, bool no_end) {
                                          (r.take('+')   ? 1
                                           : r.take('-') ? -1
                                                         : 0);
-            if (c != 'r' && c != '^' && (pitch < 128 || pitch >= 198))
-                r.error("effect pitch out of range");
+            if (c != 'r' && c != '^' && (pitch < 128 || pitch >= 198)) r.error("effect pitch out of range");
             double n = r.take('=') ? r.number(65535) : r.digit() ? 192.0 / r.number(192, 1) : length;
             double dotted = n;
             while (r.take('.'))

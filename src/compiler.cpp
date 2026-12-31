@@ -34,8 +34,10 @@ struct Channel {
     std::optional<int> tune;
     bool started = false;
 };
+struct RetryLoopTuning {};
 struct Parser : Reader {
     const GroupSizes &sizes;
+    const GroupFiles &files;
     Song song;
     Bytes instruments, options;
     bool hotpatch = false, uses_echo = false;
@@ -47,8 +49,9 @@ struct Parser : Reader {
     vector<Stream> subs;
     map<int, int> labels;
     std::optional<int> loop_tune;
+    bool shared_tuning = false, in_loop = false;
     int last = -1;
-    Parser(string_view src, const GroupSizes &g) : Reader{src}, sizes(g) {}
+    Parser(string_view src, const GroupSizes &g, const GroupFiles &f) : Reader{src}, sizes(g), files(f) {}
     // The target can follow the music. Read it before interpreting version-specific syntax.
     void find_target() {
         Reader r{s};
@@ -162,7 +165,7 @@ struct Parser : Reader {
                 } else if (d == "instruments")
                     instrument_definition();
                 else if (take('#')) {
-                    auto group = name();
+                    auto group = name(true);
                     if (!sizes.contains(group)) error("unknown sample group " + group);
                     group_count += sizes.at(group);
                     song.groups.push_back(group);
@@ -177,8 +180,30 @@ struct Parser : Reader {
     int sample() {
         auto file = quoted();
         auto it = std::find(song.samples.begin(), song.samples.end(), file);
-        if (it == song.samples.end()) error("undeclared sample " + file);
-        return group_count + (it - song.samples.begin());
+        if (it != song.samples.end()) return group_count + (it - song.samples.begin());
+        // Instruments can name a BRR already present in a declared sample group.
+        auto relative = [](string name) {
+            std::replace(name.begin(), name.end(), '\\', '/');
+            return name;
+        };
+        auto name = relative(file);
+        auto canonical = lowercase(name);
+        for (size_t i = 0; i < song.samples.size(); ++i)
+            if (lowercase(relative(song.samples[i])) == canonical) return group_count + i;
+        auto path = song.path.empty() ? name : relative(song.path) + "/" + name;
+        int offset = 0;
+        for (const auto &group : song.groups) {
+            if (auto found = files.find(group); found != files.end()) {
+                const auto &entries = found->second;
+                if (entries.size() != size_t(sizes.at(group))) error("sample group size mismatch");
+                for (size_t i = 0; i < entries.size(); ++i) {
+                    auto entry = relative(entries[i]);
+                    if (entry == path || entry == name) return offset + i;
+                }
+            }
+            offset += sizes.at(group);
+        }
+        error("undeclared sample " + file);
     }
     void instrument_definition() {
         if (instruments.size() >= 226 * 6) error("too many instruments");
@@ -253,9 +278,11 @@ struct Parser : Reader {
         case 'y': {
             int v = number(20);
             if (take(',')) {
-                v |= number(1) << 7;
+                // AMK 1.0.9 accepts 2 and packs the flags into one byte.
+                int limit = version >= 4 ? 2 : 1;
+                v |= number(limit) << 7;
                 require(',');
-                v |= number(1) << 6;
+                v |= number(limit) << 6;
             }
             emit(b.data, {0xdb, v});
             break;
@@ -308,7 +335,11 @@ struct Parser : Reader {
             call(b, last);
             break;
         default:
-            error(string("unexpected character '") + c + "'");
+            auto start = pos - 1;
+            if (static_cast<unsigned char>(c) >= 0xc0)
+                while ((static_cast<unsigned char>(peek()) & 0xc0) == 0x80)
+                    next();
+            error("unexpected character '" + string(s.substr(start, pos - start)) + "'");
         }
     }
     void volume_or_tempo(Stream &b, char c) {
@@ -325,15 +356,18 @@ struct Parser : Reader {
         command(b, {op, value});
     }
     void subroutine(int key, bool triplet, bool remote) {
-        // Loops share transposition, but restore the channel's current instrument.
+        // Older parsers keep a separate transposition for the loop channel.
+        bool separate = version < 4 && !shared_tuning;
         auto inst = ch->instrument, drum = ch->drum;
-        std::swap(ch->tune, loop_tune);
+        if (separate) std::swap(ch->tune, loop_tune);
+        in_loop = true;
         int id = subs.size();
         if (id >= 16384) error("too many loops");
         Stream body;
         sequence(body, true, triplet, remote, 1, ']');
         subs.push_back(std::move(body));
-        std::swap(ch->tune, loop_tune);
+        in_loop = false;
+        if (separate) std::swap(ch->tune, loop_tune);
         ch->instrument = inst;
         ch->drum = drum;
         if (key >= 0 && !labels.emplace(key, id).second) error("duplicate label");
@@ -406,7 +440,8 @@ struct Parser : Reader {
     }
     void shift(char c) {
         ch->octave += c == '<' ? -1 : 1;
-        if (ch->octave < 1 || ch->octave > 6) error("octave out of range");
+        // Transposition can still bring a shifted octave into the playable range.
+        if (ch->octave < -1 || ch->octave > 7) error("octave out of range");
     }
     int pitch(char c) {
         if (c < 'a' || c > 'g') error("expected pitch");
@@ -429,7 +464,10 @@ struct Parser : Reader {
         int acc = take('+') ? 1 : take('-') ? -1 : 0;
         int n = 128 + 12 * (ch->octave - 1) + int(string_view("c d ef g a b").find(c)) + acc +
                 ch->tune.value_or(offset);
-        if (n < 128 || n > 197) error("pitch out of range");
+        if (n < 128 || n > 197) {
+            if (version == 2 && in_loop && !shared_tuning && ch->tune != loop_tune) throw RetryLoopTuning{};
+            error("pitch out of range");
+        }
         return n;
     }
     int dotted_ticks(int ticks) {
@@ -693,7 +731,18 @@ struct Parser : Reader {
 };
 } // namespace
 Song compile(string_view source, const GroupSizes &sizes) {
+    return compile(source, sizes, {});
+}
+Song compile(string_view source, const GroupSizes &sizes, const GroupFiles &files) {
     auto input = preprocess(source);
-    return Parser(input, sizes).run();
+    try {
+        return Parser(input, sizes, files).run();
+    } catch (const RetryLoopTuning &) {
+        // Some #amk 2 sources target 1.0.9. Retry the whole song only if the
+        // 1.0.5 loop tuning produced an unplayable pitch. Never clamp notes.
+        Parser modern(input, sizes, files);
+        modern.shared_tuning = true;
+        return modern.run();
+    }
 }
 } // namespace pulsar

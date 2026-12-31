@@ -78,25 +78,30 @@ struct Reader {
         require('$');
         return hex();
     }
-    string name() {
+    string name(bool group = false) {
         auto from = pos;
-        while (std::isalnum((unsigned char)peek()) || peek() == '_')
+        while (std::isalnum((unsigned char)peek()) || peek() == '_' || (group && peek() == '-'))
             ++pos;
         if (from == pos) error("expected name");
         return lowercase(string(s.substr(from, pos - from)));
     }
-    string quoted() {
+    string quoted(bool escapes = false) {
         skip();
         require('"');
-        auto from = pos;
-        while (peek() != '"' && peek() != '\n')
-            next();
+        string value;
+        bool replacement = false;
+        while (peek() != '"' && peek() != '\n') {
+            if (escapes && peek() == '=') replacement = true;
+            if (replacement && s.substr(pos, 2) == "\\\"") ++pos;
+            value += next();
+        }
         require('"');
-        return string(s.substr(from, pos - from - 1));
+        return value;
     }
 };
 string preprocess(string_view source);
 Bytes read(const fs::path &path);
+Bytes read_sample(const fs::path &file);
 string text(const fs::path &path);
 fs::path resource(const fs::path &root, string name);
 struct Engine {
