@@ -9,7 +9,7 @@ The release includes working examples.
 
 ## Downloads
 
-Download [Pulsar 0.1.0 Preview 1](https://github.com/john-sparwasser/pulsar/releases/tag/v0.1.0-preview.1).
+Download [Pulsar 0.1.0](https://github.com/john-sparwasser/pulsar/releases/tag/v0.1.0).
 For newer commits, open a successful [Pulsar build](https://github.com/john-sparwasser/pulsar/actions/workflows/build.yml?query=branch%3Amain)
 and choose an artifact. GitHub requires sign-in for Actions downloads.
 

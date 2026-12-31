@@ -1,6 +1,6 @@
 # Use Pulsar in your project
 
-Download the [release archive](https://github.com/john-sparwasser/pulsar/releases/tag/v0.1.0-preview.1) for your platform.
+Download the [release archive](https://github.com/john-sparwasser/pulsar/releases/tag/v0.1.0) for your platform.
 Extract all files into one folder. Run these examples from that folder.
 
 | If you need to | Use |
@@ -173,7 +173,7 @@ pulsar::Bytes preview(pulsar::Compiler& compiler, const std::filesystem::path& r
 
 Pass the song's parent folder as the last argument for song-relative samples.
 Catch `std::exception` at the application boundary. Display `what()` on failure.
-The [C++ interface](include/pulsar/music.hpp) can change between previews. Pin the source revision in your build.
+The [C++ interface](include/pulsar/music.hpp) can change between releases. Pin the source revision in your build.
 
 ## Package your application
 

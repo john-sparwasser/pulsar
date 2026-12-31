@@ -22,6 +22,8 @@ def word(buf, pos):
 
 with tempfile.TemporaryDirectory() as tmp:
     root = pathlib.Path(tmp)
+    version = run("--version").strip()
+    assert version.startswith("Pulsar ") and version == run("--help").splitlines()[0]
     for directory in ("samples","music","1DF9"):
         (root / directory).mkdir()
     (root / "samples/test.brr").write_bytes(brr)

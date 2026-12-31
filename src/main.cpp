@@ -10,7 +10,8 @@
 #endif
 namespace {
 using namespace pulsar;
-constexpr auto usage = R"(Pulsar 0.1
+constexpr auto usage = "Pulsar " PULSAR_VERSION R"(
+  pulsar --version                       Print the release version
   pulsar --mml SONG [HEX_ADDRESS]        Print N-SPC bytes (default 238D)
   pulsar --sfx FILE                      Print effect bytes
   pulsar --spc SONG OUT.spc              Export one song
@@ -159,6 +160,10 @@ void run(Options options) {
     const auto &args = options.args;
     const auto n = args.size();
     const string mode = n ? args.front() : "";
+    if (mode == "--version" && n == 1) {
+        std::cout << "Pulsar " PULSAR_VERSION "\n";
+        return;
+    }
     if (mode == "--help" || (!n && options.rom.empty() && options.list.empty() && options.output.empty())) {
         std::cout << usage;
         return;
