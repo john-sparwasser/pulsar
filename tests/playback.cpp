@@ -165,6 +165,8 @@ int main() {
     if (peak("#amk 2\n#option tempoimmunity\n#3 @0 c2 r2") < 32) return 1;
     if (peak("#amk 4\n#0 @0 c4 [^4]2 r2") >= 32) return 1;
     if (peak(patched + "#0 @0 $FB $80 $04 $01 c4 r2") >= 32) return 1;
+    // Without the patch, an arpeggio started in a rest plays the note before it again.
+    if (peak("#amk 2\n#0 @0 c8 $FB $02 $06 $04 $07 r2^2") < 32) return 1;
     int smw = peak(patched + "#option smwvtable\n#0 @0 c2 r2");
     int nspc = peak(patched + "#option smwvtable\n#option nspcvtable\n#0 @0 c2 r2");
     if (smw < 32 || nspc <= smw) return 1;
