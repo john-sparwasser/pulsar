@@ -71,6 +71,9 @@ int main() {
     check(ends_with(compile("#amk 1\n#0 $FC $08 $B3 $FA $05 $A8 c4").bytes, {0xfa, 1, 0xb3, 0, 0xfa, 1, 0xa8, 0}) &&
               has(compile("#amk 1\n#0 $FC $08 $B3 $FA $05 $A8 c4").bytes, {3, 0, 0x30, 0x7f, 0xa4}) &&
               has(compile("#amk 1\n#0 $FA $05 $A8 $FC $08 $B3 c4").bytes, {3, 0, 0x30, 0x7f, 0xa4}) &&
+              ends_with(compile("#amk 1\n#0 $FA $05 $A8 $FC $08 $B3 c4").bytes, {0xfa, 1, 0xa8, 0, 0xfa, 1, 0xb3, 0}) &&
+              has(compile("#amk 1\n#0 $FA $05 $A8 $FC $00 $00 c4").bytes, {3, 0, 0x30, 0x7f, 0xa4}) &&
+              ends_with(compile("#amk 1\n#0 $FA $05 $A8 $FC $00 $00 c4").bytes, {0xfa, 1, 0xa8, 0, 0xfa, 1, 0, 0}) &&
               has(compile("#amk 1\n#0 $FC $08 $B3 $FA $05 $A8 $FA $05 $00 c4").bytes, {0xfc, 0, 0, 0, 0, 0x30, 0x7f, 0xa4}),
           "#amk 1's two gains at once must come at the release");
     check(ends_with(compile("#amk 1\n#0 [$FC $08 $B3 c4]2").bytes, {0xf4, 9, 0, 0xfa, 1, 0xb3, 0}),
