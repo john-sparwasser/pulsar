@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include <algorithm>
 #include <iostream>
 
 using namespace pulsar;
@@ -61,9 +62,17 @@ int main() {
     auto ends_with = [](const Bytes &all, const Bytes &tail) {
         return all.size() >= tail.size() && std::equal(tail.rbegin(), tail.rend(), all.rbegin());
     };
+    auto has = [](const Bytes &bytes, Bytes part) {
+        return std::search(bytes.begin(), bytes.end(), part.begin(), part.end()) != bytes.end();
+    };
     check(ends_with(compile("#amk 1\n#0 $FC $08 $B3 c4").bytes, {0xf4, 9, 0, 0xfa, 1, 0xb3, 0}),
           "#amk 1 gain must become remote code");
     // The loop's body keeps the place its call names, before the remote code found inside it.
+    check(ends_with(compile("#amk 1\n#0 $FC $08 $B3 $FA $05 $A8 c4").bytes, {0xfa, 1, 0xb3, 0, 0xfa, 1, 0xa8, 0}) &&
+              has(compile("#amk 1\n#0 $FC $08 $B3 $FA $05 $A8 c4").bytes, {3, 0, 0x30, 0x7f, 0xa4}) &&
+              has(compile("#amk 1\n#0 $FA $05 $A8 $FC $08 $B3 c4").bytes, {3, 0, 0x30, 0x7f, 0xa4}) &&
+              has(compile("#amk 1\n#0 $FC $08 $B3 $FA $05 $A8 $FA $05 $00 c4").bytes, {0xfc, 0, 0, 0, 0, 0x30, 0x7f, 0xa4}),
+          "#amk 1's two gains at once must come at the release");
     check(ends_with(compile("#amk 1\n#0 [$FC $08 $B3 c4]2").bytes, {0xf4, 9, 0, 0xfa, 1, 0xb3, 0}),
           "a loop with #amk 1 gain must play its own notes");
 

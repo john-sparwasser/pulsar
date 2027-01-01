@@ -33,6 +33,7 @@ struct Channel {
     int octave = 4, velocity = 127, instrument = -1, drum = -1;
     std::optional<int> tune;
     int old_gain = 0;
+    bool old_release = false;
     bool started = false;
 };
 struct Parser : Reader {
@@ -611,8 +612,11 @@ struct Parser : Reader {
     // #amk 1 has $FC ticks gain (before a note ends) and $FA $05 gain (at its release).
     // Both become remote code, with the instrument's envelope restored at key-on.
     void old_gain(Stream &b, bool release, int ticks, int gain) {
-        if (!release) ch->old_gain = ticks;
-        if (!gain && (release || !ch->old_gain)) {
+        if (release)
+            ch->old_release = gain != 0;
+        else
+            ch->old_gain = ticks;
+        if (!gain && (release || (!ch->old_gain && !ch->old_release))) {
             ch->old_gain = 0;
             emit(b.data, {0xfc, 0, 0, 0, 0});
             return;
@@ -626,7 +630,9 @@ struct Parser : Reader {
         code(-1, {0xf4, 9});
         emit(b.data, {255, 0});
         code(gain, {0xfa, 1, uint8_t(gain)});
-        emit(b.data, {ch->old_gain ? 2 : 3, ch->old_gain});
+        // With both on, the last gain given comes at the release.
+        bool before = ch->old_gain && !ch->old_release;
+        emit(b.data, {before ? 2 : 3, before ? ch->old_gain : 0});
     }
     void command(Stream &b, Bytes v) {
         // Raw DSP writes can change the echo address or re-enable writes.
